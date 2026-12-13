@@ -365,4 +365,15 @@ t("duplicate negative lines do not produce negative money", () => {
   assert.ok(r.contestable >= 0);
 });
 
+t("a bill header field is not a charge", () => {
+  const p = E.parseBillText(`Bill / issue date HOSP-EX-006 / 12 September 2026
+Admission 10 September 2026
+Discharge 12 September 2026
+Room / days 2 1500.00 3000.00
+Subtotal 5000.00
+Remaining amount 3000.00`);
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(p.lines[0].amount, 3000);
+});
+
 console.log(`\n${pass} passing`);
