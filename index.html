@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bill Rights - read the hospital bill before you pay it</title>
+<meta name="description" content="Audit an itemised Indian hospital bill in the browser: repeated charges, package double-billing and charges above the NPPA ceiling price, with a dispute letter.">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23111318'/><path d='M8 6h13l4 4v16H8z' fill='%23fff'/><path d='M12 15h9M12 19h9M12 23h5' stroke='%239f1d20' stroke-width='1.6'/></svg>">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="3" y="2" width="20" height="28" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M23 2l6 6v22H9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M8 11h10M8 15h10M8 19h10M8 23h6" stroke="currentColor" stroke-width="1.8"/>
+    </svg>
+    <div class="wordmark">
+      <span class="name">Bill Rights</span>
+      <span class="tag">Read the bill before you pay it</span>
+    </div>
+  </div>
+  <span class="chip">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+    Runs on this device
+  </span>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="panelHead">
+      <span class="step">01</span>
+      <h2>The bill</h2>
+    </div>
+
+    <div class="dropzone" id="drop">
+      <svg class="dzIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+      <p class="dzTitle">Drop a photo of the itemised bill</p>
+      <p class="dzHint">JPG or PNG. The image is read in this browser and never uploaded.</p>
+      <div class="dzActions">
+        <button class="btn" id="pick">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+          Choose a file
+        </button>
+        <button class="btn" id="pasteToggle">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>
+          Paste the text
+        </button>
+      </div>
+      <p class="dzAlt">
+        No bill handy?
+        <button class="link" id="samplePhoto">Read a sample photo</button>
+        <span class="sep">/</span>
+        <button class="link" id="sampleA">Sample bill A</button>
+        <span class="sep">/</span>
+        <button class="link" id="sampleB">Sample bill B</button>
+      </p>
+      <input type="file" id="file" accept="image/*" hidden>
+      <p class="ocr" id="ocrStatus" hidden></p>
+    </div>
+
+    <div class="pasteWrap" id="pasteWrap" hidden>
+      <textarea id="pasteBox" rows="9" spellcheck="false" placeholder="Room charge 3 days 4500 13500&#10;Nursing care 3 days 800 2400&#10;Stent - drug eluting 1 165000 165000&#10;Total 289350"></textarea>
+      <button class="btn primary" id="parsePaste">Read this bill</button>
+    </div>
+
+    <div class="billMeta" id="billMeta">
+      <label>Hospital<input id="mHospital" placeholder="Hospital name" autocomplete="off"></label>
+      <label>Patient<input id="mPatient" placeholder="Patient name" autocomplete="off"></label>
+      <label>Bill no.<input id="mBillNo" placeholder="Bill number" autocomplete="off"></label>
+      <label>Date<input id="mDate" placeholder="Date" autocomplete="off"></label>
+    </div>
+
+    <table class="lines" id="linesTable">
+      <thead>
+        <tr><th>Charge</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th></th></tr>
+      </thead>
+      <tbody id="linesBody"></tbody>
+    </table>
+    <button class="link addLine" id="addLine">Add a line</button>
+
+    <div class="totals">
+      <label class="stated">Stated total<input id="statedTotal" inputmode="decimal" placeholder="0"></label>
+      <span class="sumOfLines">Lines add up to <b id="lineSum">₹0.00</b></span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panelHead">
+      <span class="step">02</span>
+      <h2>The audit</h2>
+    </div>
+    <div class="verdict" id="verdict">
+      <p class="empty">Load a bill to see what does not add up.</p>
+    </div>
+    <ul class="flags" id="flags"></ul>
+
+    <div class="panelHead sub">
+      <span class="step">03</span>
+      <h2>The letter</h2>
+    </div>
+    <div class="letterActions">
+      <button class="btn" id="copyLetter">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>
+        Copy
+      </button>
+      <button class="btn" id="printLetter">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="4" y="9" width="16" height="7" rx="2"/><path d="M6 16h12v5H6z"/></svg>
+        Print or save PDF
+      </button>
+    </div>
+    <pre class="letter" id="letter">The dispute letter appears here once there is something to dispute.</pre>
+  </section>
+</main>
+
+<footer>
+  <div class="footCol">
+    <h3>What this checks</h3>
+    <p>The lines against the stated total. Repeated charges. Lines that do not multiply out. Items billed separately inside a package rate. Charges above the NPPA ceiling price for cardiac stents and knee implants, and notified devices whose hospital margin is capped at 4%.</p>
+  </div>
+  <div class="footCol">
+    <h3>What it cannot check</h3>
+    <p>Whether a procedure was necessary, room-rent caps set by a state, or consumable rates. A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.</p>
+  </div>
+</footer>
+
+<script src="data/prices.js"></script>
+<script src="engine.js"></script>
+<script src="demo-bill.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

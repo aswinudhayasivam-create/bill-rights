@@ -1,0 +1,316 @@
+/* Bill Rights - page behaviour. All logic lives in engine.js. */
+const E = window.Engine;
+const $ = (sel, root = document) => root.querySelector(sel);
+
+const state = {
+  lines: [],
+  statedTotal: 0,
+  meta: { hospital: "", patient: "", billNo: "", date: "" },
+  flags: [],
+  contestable: 0,
+  sum: 0,
+  potential: 0
+};
+
+let uid = 0;
+const nextId = () => `l${++uid}`;
+
+const escapeHtml = s =>
+  String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* ---------------- rendering ---------------- */
+function renderTable() {
+  const body = $("#linesBody");
+  body.innerHTML = "";
+  const flagged = new Set(state.flags.flatMap(f => f.ids || []));
+
+  state.lines.forEach((l, i) => {
+    const tr = document.createElement("tr");
+    if (flagged.has(l.id)) tr.className = "flagged";
+    tr.innerHTML = `
+      <td><input data-i="${i}" data-k="name" value="${escapeHtml(l.name)}" placeholder="Charge"></td>
+      <td class="num"><input data-i="${i}" data-k="qty" value="${l.qty}" inputmode="decimal"></td>
+      <td class="num"><input data-i="${i}" data-k="rate" value="${l.rate}" inputmode="decimal"></td>
+      <td class="num"><input data-i="${i}" data-k="amount" value="${l.amount}" inputmode="decimal"></td>
+      <td><button class="del" data-del="${i}" title="Remove line" aria-label="Remove line"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></td>`;
+    body.appendChild(tr);
+  });
+
+  $("#lineSum").textContent = E.money(state.sum || 0);
+  $("#statedTotal").value = state.statedTotal ? state.statedTotal : "";
+}
+
+function renderAudit() {
+  const v = $("#verdict");
+
+  if (!state.lines.length) {
+    v.className = "verdict";
+    v.innerHTML = `<p class="empty">Load a bill to see what does not add up.</p>`;
+    $("#flags").innerHTML = "";
+    $("#letter").textContent = "The dispute letter appears here once there is something to dispute.";
+    return;
+  }
+
+  if (!state.flags.length) {
+    v.className = "verdict clean";
+    v.innerHTML = `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
+      <p class="sub">The lines add up, nothing repeats, and no device is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`;
+  } else {
+    v.className = "verdict";
+    v.innerHTML = `<p class="label">Contestable on this bill</p>
+      <p class="amount">${E.money(state.contestable)}</p>
+      <p class="sub">${state.flags.length} charge${state.flags.length > 1 ? "s" : ""} to question${
+      state.potential ? `, plus ${E.money(state.potential)} inside a package that may already be paid for` : ""
+    }.</p>`;
+  }
+
+  $("#flags").innerHTML = state.flags
+    .map(
+      f => `<li class="flag ${f.level}">
+        <h3><span>${escapeHtml(f.title)}</span>${f.money ? `<span class="amt">${E.money(f.money)}</span>` : ""}</h3>
+        <p>${escapeHtml(f.detail)}</p>
+        <p class="src">${escapeHtml(f.code)} · ${escapeHtml(f.source)}</p>
+      </li>`
+    )
+    .join("");
+
+  $("#letter").textContent = E.buildLetter(state.meta, state.flags);
+}
+
+function render() {
+  const res = E.auditBill(state.lines, state.statedTotal);
+  Object.assign(state, res);
+  renderTable();
+  renderAudit();
+}
+
+function syncMetaInputs() {
+  $("#mHospital").value = state.meta.hospital || "";
+  $("#mPatient").value = state.meta.patient || "";
+  $("#mBillNo").value = state.meta.billNo || "";
+  $("#mDate").value = state.meta.date || "";
+}
+
+function adopt(parsed) {
+  state.lines = parsed.lines.map(l => ({ ...l, id: nextId() }));
+  state.statedTotal = parsed.statedTotal || 0;
+  state.meta = { ...state.meta, ...parsed.meta };
+  syncMetaInputs();
+  render();
+}
+
+/* ---------------- samples ---------------- */
+const SAMPLE_A = {
+  meta: {
+    hospital: "Sunrise Multispeciality Hospital, Chennai",
+    patient: "R. Kumar",
+    billNo: "SMH/2026/118342",
+    date: "02/12/2026"
+  },
+  statedTotal: 289350,
+  lines: [
+    ["Room charge - Deluxe (3 days)", 3, 4500, 13500],
+    ["Nursing care (3 days)", 3, 800, 2400],
+    ["Nursing care (3 days)", 3, 800, 2400],
+    ["Cardiologist consultation", 2, 1000, 2000],
+    ["Coronary stent - Drug Eluting (DES)", 1, 165000, 165000],
+    ["Cath lab procedure charges", 1, 45000, 45000],
+    ["Balloon dilatation catheter", 1, 22000, 22000],
+    ["Pharmacy and consumables", 1, 18450, 18450],
+    ["Investigations - Echo, ECG", 1, 5600, 5600],
+    ["Anaesthesia charges", 1, 8000, 8000]
+  ]
+};
+
+const SAMPLE_B = {
+  meta: {
+    hospital: "Kaveri Institute of Surgery, Coimbatore",
+    patient: "S. Lakshmi",
+    billNo: "KIS/88214",
+    date: "28/11/2026"
+  },
+  statedTotal: 142600,
+  lines: [
+    ["Package - Laparoscopic cholecystectomy (3 days)", 1, 85000, 85000],
+    ["Room charge - Twin sharing (3 days)", 3, 3500, 10500],
+    ["OT charges", 1, 12000, 12000],
+    ["Surgeon fee", 1, 25000, 25000],
+    ["Nursing care", 3, 700, 2100],
+    ["Pharmacy (outside package)", 1, 4200, 4200],
+    ["Investigations - pre-operative", 1, 3800, 3800]
+  ]
+};
+
+function loadSample(s) {
+  state.meta = { ...s.meta };
+  state.statedTotal = s.statedTotal;
+  state.lines = s.lines.map(([name, qty, rate, amount]) => ({ id: nextId(), name, qty, rate, amount }));
+  syncMetaInputs();
+  render();
+  setStatus("");
+}
+
+/* ---------------- photo reading ---------------- */
+function setStatus(text) {
+  const el = $("#ocrStatus");
+  el.hidden = !text;
+  el.textContent = text;
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (window.Tesseract) return resolve();
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("reader unavailable"));
+    document.head.appendChild(s);
+  });
+}
+
+async function readBillImage(blob) {
+  setStatus("Starting the reader on this device…");
+  try {
+    await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
+    const { data } = await window.Tesseract.recognize(blob, "eng", {
+      logger: m => {
+        if (m.status === "recognizing text") setStatus(`Reading the bill on this device… ${Math.round(m.progress * 100)}%`);
+      }
+    });
+    const parsed = E.parseBillText(data.text, state.meta);
+    if (!parsed.lines.length) throw new Error("no lines");
+    adopt(parsed);
+    setStatus(`Read ${parsed.lines.length} lines on this device. Check them against the paper before relying on the audit.`);
+  } catch (err) {
+    setStatus("Could not read that image. Paste the bill text instead, or type the lines in below.");
+    $("#pasteWrap").hidden = false;
+  }
+}
+
+/* ---------------- events ---------------- */
+function wire() {
+  const drop = $("#drop");
+  const fileInput = $("#file");
+
+  $("#pick").addEventListener("click", e => {
+    e.stopPropagation();
+    fileInput.click();
+  });
+  drop.addEventListener("click", e => {
+    if (e.target === drop || e.target.classList.contains("dzTitle")) fileInput.click();
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files[0]) readBillImage(fileInput.files[0]);
+  });
+  ["dragenter", "dragover"].forEach(ev =>
+    drop.addEventListener(ev, e => {
+      e.preventDefault();
+      drop.classList.add("over");
+    })
+  );
+  ["dragleave", "drop"].forEach(ev =>
+    drop.addEventListener(ev, e => {
+      e.preventDefault();
+      drop.classList.remove("over");
+    })
+  );
+  drop.addEventListener("drop", e => {
+    const f = e.dataTransfer.files[0];
+    if (f && f.type.startsWith("image/")) readBillImage(f);
+  });
+
+  $("#pasteToggle").addEventListener("click", () => {
+    $("#pasteWrap").hidden = !$("#pasteWrap").hidden;
+  });
+
+  $("#parsePaste").addEventListener("click", () => {
+    const text = $("#pasteBox").value;
+    if (!text.trim()) return;
+    adopt(E.parseBillText(text, state.meta));
+  });
+
+  $("#sampleA").addEventListener("click", () => loadSample(SAMPLE_A));
+  $("#sampleB").addEventListener("click", () => loadSample(SAMPLE_B));
+
+  $("#samplePhoto").addEventListener("click", async () => {
+    if (!window.DemoBill) return;
+    setStatus("Drawing a sample bill photo…");
+    const canvas = document.createElement("canvas");
+    window.DemoBill.draw(canvas);
+    canvas.toBlob(blob => readBillImage(blob), "image/png");
+  });
+
+  $("#linesBody").addEventListener("input", e => {
+    const i = Number(e.target.dataset.i);
+    const k = e.target.dataset.k;
+    if (Number.isNaN(i) || !k) return;
+    const l = state.lines[i];
+    if (!l) return;
+    if (k === "name") l.name = e.target.value;
+    else {
+      l[k] = E.num(e.target.value);
+      if (k === "qty" || k === "rate") {
+        l.amount = Math.round((Number(l.qty) || 0) * (Number(l.rate) || 0) * 100) / 100;
+        const cell = e.target.closest("tr")?.querySelector('input[data-k="amount"]');
+        if (cell) cell.value = l.amount;
+      }
+    }
+    const res = E.auditBill(state.lines, state.statedTotal);
+    Object.assign(state, res);
+    $("#lineSum").textContent = E.money(state.sum || 0);
+    renderAudit();
+    renderTableHighlight();
+  });
+
+  function renderTableHighlight() {
+    const flagged = new Set(state.flags.flatMap(f => f.ids || []));
+    [...$("#linesBody").rows].forEach((tr, i) => {
+      tr.classList.toggle("flagged", flagged.has(state.lines[i] && state.lines[i].id));
+    });
+  }
+
+  $("#linesBody").addEventListener("click", e => {
+    const del = e.target.dataset.del;
+    if (del === undefined) return;
+    state.lines.splice(Number(del), 1);
+    render();
+  });
+
+  $("#addLine").addEventListener("click", () => {
+    state.lines.push({ id: nextId(), name: "", qty: 1, rate: 0, amount: 0 });
+    render();
+    const inputs = document.querySelectorAll('#linesBody input[data-k="name"]');
+    inputs[inputs.length - 1]?.focus();
+  });
+
+  $("#statedTotal").addEventListener("input", e => {
+    state.statedTotal = E.num(e.target.value);
+    const res = E.auditBill(state.lines, state.statedTotal);
+    Object.assign(state, res);
+    $("#lineSum").textContent = E.money(state.sum || 0);
+    renderAudit();
+  });
+
+  ["hospital", "patient", "billNo", "date"].forEach(k => {
+    const el = $("#m" + k[0].toUpperCase() + k.slice(1));
+    el.addEventListener("input", () => {
+      state.meta[k] = el.value;
+      $("#letter").textContent = E.buildLetter(state.meta, state.flags);
+    });
+  });
+
+  $("#copyLetter").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("#letter").textContent);
+      $("#copyLetter").textContent = "Copied";
+      setTimeout(() => ($("#copyLetter").textContent = "Copy letter"), 1600);
+    } catch {
+      $("#copyLetter").textContent = "Select and copy";
+    }
+  });
+
+  $("#printLetter").addEventListener("click", () => window.print());
+}
+
+wire();
+render();
