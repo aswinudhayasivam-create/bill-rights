@@ -9,7 +9,10 @@
 
   const num = v => {
     if (typeof v === "number") return v;
-    const cleaned = String(v ?? "").replace(/[₹,\s]/g, "").replace(/[^\d.\-]/g, "");
+    const cleaned = String(v ?? "")
+      .replace(/[₹,\s]/g, "")
+      .replace(/^(?:rs\.?|inr)/i, "")
+      .replace(/[^\d.\-]/g, "");
     const n = parseFloat(cleaned);
     return Number.isFinite(n) ? n : 0;
   };
@@ -21,7 +24,11 @@
       .replace(/\s+/g, " ")
       .trim();
 
-  const tokens = s => norm(s).split(" ").filter(Boolean);
+  const tokens = s =>
+    norm(s)
+      .split(" ")
+      .filter(Boolean)
+      .map(w => (w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w));
 
   const caps = () => (G.PRICE_CAPS && G.PRICE_CAPS.devices) || [];
 
@@ -29,7 +36,7 @@
   // does not apply to its price
   const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b)/i;
 
-  const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|hip\b|shoulder|ankle|elbow|wrist)/i;
+  const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|renal|hepatic|vascular|peripheral|aortic|carotid|hip\b|thr\b|shoulder|ankle|elbow|wrist)/i;
 
   function findCap(name) {
     if (OTHER_SITE_RE.test(name)) return null;
@@ -68,7 +75,7 @@
   // page furniture is not a charge
   const PAGE_RE = /^\s*(page\s*\d+\s*(of|\/)\s*\d+|continued)\s*$/i;
   // a credit printed as -1,500.00 or (1,500.00) takes money off, it does not add
-  const NEG_RE = /[-\u2013]\s*(?:\u20b9|rs\.?|inr)?\s*[\d,]+(?:\.\d{1,2})?\s*$|\(\s*(?:\u20b9|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*\)\s*$/i;
+  const NEG_RE = /[-\u2013](?:\u20b9|rs\.?|inr)?[\d,]+(?:\.\d{1,2})?\s*$|\(\s*(?:\u20b9|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*\)\s*$/i;
   const HEADER_RE = /\b(bill\s*(no|number)|uhid|admitted|discharged|gstin|gst\s*no|age|sex|gender|phone|tel|mob|mobile|ip\s*no|reg\s*no)\b/i;
   const NUMBER_RE = /(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?/gi;
 
@@ -183,7 +190,8 @@
         rate = -Math.abs(rate);
       }
 
-      lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty });
+      const lineDate = (line.match(/\b(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})\b/) || [])[1] || "";
+      lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty, date: lineDate });
     }
 
     if (firstNamed && !meta.hospital) meta.hospital = firstNamed;
@@ -229,7 +237,7 @@
     // 2. repeated charges
     const groups = new Map();
     for (const l of lines) {
-      const key = `${norm(l.name)}|${Math.round(Number(l.amount) || 0)}`;
+      const key = `${norm(l.name)}|${Math.round(Number(l.amount) || 0)}|${l.date || ""}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(l);
     }
@@ -329,7 +337,7 @@
         code: "Invoice",
         title: `Ask for the invoice for “${l.name}”`,
         detail:
-          "This looks like a device or implant that NPPA has not fixed a ceiling price for. Ask for the invoice and the MRP sticker with the batch number, and check that what you are charged is not above the printed MRP.",
+          "This looks like a device or implant. Where NPPA has fixed a ceiling for it, the bill should show the category, brand and batch; where it has not, the charge should not exceed the printed MRP. Ask for the invoice and the MRP sticker with the batch number, and ask which notified category the device falls in.",
         money: 0,
         source: "Invoice and MRP check",
         ids: [l.id]

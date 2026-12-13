@@ -376,4 +376,39 @@ Remaining amount 3000.00`);
   assert.strictEqual(p.lines[0].amount, 3000);
 });
 
+t("an amount written with Rs. is read at full value", () => {
+  const p = E.parseBillText(`Room charge Rs. 4500
+Grand Total Rs. 4500`);
+  assert.strictEqual(p.lines[0].amount, 4500);
+  assert.strictEqual(p.statedTotal, 4500);
+});
+
+t("a dash before a number is not a minus", () => {
+  const p = E.parseBillText(`Consultation - 500
+Total 500`);
+  assert.strictEqual(p.lines[0].amount, 500);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("a plural stent is still a stent", () => {
+  const r = E.auditBill(mk([["Drug eluting stents", 2, 165000, 330000]]), 330000);
+  assert.ok(r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("the same charge on two different dates is not a repeat", () => {
+  const p = E.parseBillText(`01/12/2026 Complete blood count 450.00
+02/12/2026 Complete blood count 450.00
+Grand Total 900`);
+  assert.strictEqual(p.lines.length, 2);
+  assert.ok(!E.auditBill(p.lines, p.statedTotal, p.credits).flags.some(f => /Repeat/.test(f.code)));
+});
+
+t("a renal stent and a hip stem are not coronary or knee implants", () => {
+  const r = E.auditBill(mk([
+    ["Renal stent drug eluting", 1, 80000, 80000],
+    ["THR femoral component", 1, 120000, 120000]
+  ]), 200000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
 console.log(`\n${pass} passing`);
