@@ -104,6 +104,11 @@
       let name = body.slice(0, firstNumAt).replace(/[\s.:\-–—(]+$/, "").trim();
       if (name.length < 3) name = line;
 
+      // an address, phone or GST line read as a charge is noise, not a charge
+      const contactLike = /(\bph\b|\btel\b|\bmob\b|gstin|\bpin\b|salai|nagar|colony|layout|street|road\b)/i.test(name);
+      const medicalLike = /(charge|fee|room|nursing|stent|implant|medicine|pharmacy|investigat|test|scan|procedure|consumable|diet|consult|icu|ot\b|surg)/i.test(name);
+      if (contactLike && !medicalLike) continue;
+
       let qty = 1, rate = 0, amount = 0, hasQty = false;
       if (numbers.length >= 3) {
         amount = numbers[numbers.length - 1];

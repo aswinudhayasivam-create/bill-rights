@@ -138,4 +138,13 @@ t("letter quotes the ceiling only when a ceiling flag exists", () => {
   assert.ok(plain.includes("1915"));
 });
 
+
+t("an address or phone line is not read as a charge", () => {
+  const p = E.parseBillText(`12 Anna Salai, Chennai 600002 - Ph 044 4000 1234
+Room charge 3 4500 13500
+Total 13500`);
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(p.lines[0].amount, 13500);
+});
+
 console.log(`\n${pass} passing`);
