@@ -29,7 +29,10 @@
   // does not apply to its price
   const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b)/i;
 
+  const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|hip\b|shoulder|ankle|elbow|wrist)/i;
+
   function findCap(name) {
+    if (OTHER_SITE_RE.test(name)) return null;
     const t = tokens(name);
     // most specific pattern first: sum of the token lengths it requires
     const ordered = caps()
@@ -59,11 +62,11 @@
   const CREDIT_RE = /\b(discount|concession|advance|deposit|paid|refund|return|credit\s*note|round\s*off|less)\b/i;
   // tax rows sit inside the total on most bills, so they are held apart from the
   // charge lines and added back once
-  const TAX_RE = /\b(cgst|sgst|igst|cess)\b|^\s*gst\b|\bgst\s*@/i;
+  const TAX_RE = /^\s*(cgst|sgst|igst|cess|gst)\b/i;
   // page furniture is not a charge
   const PAGE_RE = /^\s*(page\s*\d+\s*(of|\/)\s*\d+|continued)\s*$/i;
   // a credit printed as -1,500.00 or (1,500.00) takes money off, it does not add
-  const NEG_RE = /(^|\s)[-\u2013]\s*(?:\u20b9|rs\.?|inr)?\s*\d|\(\s*(?:\u20b9|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*\)\s*$/i;
+  const NEG_RE = /[-\u2013]\s*(?:\u20b9|rs\.?|inr)?\s*[\d,]+(?:\.\d{1,2})?\s*$|\(\s*(?:\u20b9|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*\)\s*$/i;
   const HEADER_RE = /\b(bill\s*(no|number)|uhid|admitted|discharged|gstin|gst\s*no|age|sex|gender|phone|tel|mob|mobile|ip\s*no|reg\s*no)\b/i;
   const NUMBER_RE = /(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?/gi;
 
@@ -91,6 +94,10 @@
       // numbers, after dropping a leading serial number and any dosage tokens
       const body = line
         .replace(/^\s*\d{1,3}\s*[.)]\s+/, " ")
+        .replace(/^\s*\d{1,3}\s+(?=[A-Za-z])/, " ")
+        .replace(/\b\d+(?:\.\d+)?\s*[x\u00d7]\s*\d+(?:\.\d+)?\b/gi, " ")
+        .replace(/\b[A-Za-z]{1,3}\d{1,3}\b/g, " ")
+        .replace(/\b\d{1,3}[A-Za-z]{1,2}\b/g, " ")
         .replace(/\b(?:hsn|sac)(?:\s*code)?\s*[:#-]?\s*\d{4,8}\b/gi, " ")
         .replace(/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/g, " ")
         .replace(/\b\d{8}\b/g, " ")
@@ -104,7 +111,9 @@
         continue;
       }
       if (TOTAL_RE.test(line) && numbers.length && !CREDIT_RE.test(line)) {
-        statedTotal = statedTotal || numbers[numbers.length - 1];
+        // a balance due is the payable figure, so it never replaces a stated total
+        const bal = /(balance\s*due|amount\s*due|net\s*payable)/i.test(line);
+        statedTotal = bal ? statedTotal || numbers[numbers.length - 1] : numbers[numbers.length - 1];
         continue;
       }
       if (CREDIT_RE.test(line) && numbers.length) {
@@ -112,7 +121,7 @@
         continue;
       }
       // a tax row is part of the total, not a charge on top of it
-      if (TAX_RE.test(line) && !HEADER_RE.test(line)) {
+      if (TAX_RE.test(line) && numbers.length && !HEADER_RE.test(line)) {
         const t = numbers[numbers.length - 1];
         const tname = line
           .replace(NUMBER_RE, " ")
@@ -136,7 +145,7 @@
       if (name.length < 3) name = line;
 
       // an address, phone or GST line read as a charge is noise, not a charge
-      const contactLike = /(\bph\b|\btel\b|\bmob\b|gstin|\bpin\b|salai|nagar|colony|layout|street|road\b)/i.test(name);
+      const contactLike = /\bgstin\b|\b[a-z]{5}\d{4}[a-z]\b|\b\d{7,}\b|\bph\b\s*[:.-]?\s*\d|\btel\b\s*[:.-]?\s*\d|\bmob(?:ile)?\b\s*[:.-]?\s*\d/i.test(line);
       const medicalLike = /(charge|fee|room|nursing|stent|implant|medicine|pharmacy|investigat|test|scan|procedure|consumable|diet|consult|icu|ot\b|surg)/i.test(name);
       if (contactLike && !medicalLike) continue;
 
@@ -181,17 +190,19 @@
     // 1. lines against the stated total. A bill may state the gross total or the
     // balance left after an advance, so either one counts as a match.
     if (statedTotal > 0) {
-      const diff = statedTotal - net;
       const gross = sum + tax;
       const matchesGross = Math.abs(statedTotal - gross) < 1;
       const matchesNet = Math.abs(statedTotal - net) < 1;
       if (!matchesGross && !matchesNet) {
+        // compare with whichever figure the bill is closer to
+        const base = Math.abs(statedTotal - gross) <= Math.abs(statedTotal - net) ? gross : net;
+        const diff = statedTotal - base;
         flags.push({
           level: "high",
           code: "Arithmetic",
           title: "The lines do not add up to the stated total",
           detail:
-            `The itemised lines add up to ${money(net)}, but the bill states ${money(statedTotal)}. ` +
+            `The itemised lines add up to ${money(base)}, but the bill states ${money(statedTotal)}. ` +
             (diff > 0
               ? `${money(diff)} is charged with no line to explain it.`
               : `The total is ${money(Math.abs(diff))} lower than the lines, so check what was removed.`),
@@ -231,8 +242,10 @@
       });
     }
 
-    // 3. ceiling prices
+    // 3. ceiling prices. A line already claimed as a repeat is not claimed twice.
+    const repeatIds = new Set(flags.filter(f => /^Repeat/.test(f.code)).flatMap(f => f.ids || []));
     for (const l of lines) {
+      if (repeatIds.has(l.id)) continue;
       if (NOT_DEVICE_RE.test(l.name)) continue;
       const cap = findCap(l.name);
       if (!cap) continue;
@@ -250,9 +263,7 @@
           title: `${cap.label} is billed above the legal ceiling`,
           detail: `Charged ${money(perUnit)} per unit against a ceiling price of ${money(
             cap.cap
-          )} (${cap.effective}), exclusive of GST; with ${gstPct}% GST the most a bill can show is ${money(
-            capWithTax
-          )}. The cap applies whatever the brand or room category. Above the ceiling by: ${money(excess)}.`,
+          )} (${cap.effective}), exclusive of GST. The cap applies whatever the brand or room category. Above the ceiling by: ${money(excess)}.`,
           money: excess,
           source: cap.source,
           capKey: cap.key,
@@ -299,9 +310,9 @@
         code: "Invoice",
         title: `Ask for the invoice for “${l.name}”`,
         detail:
-          "This looks like a notified device with no fixed ceiling price. NPPA's trade margin orders cap what a hospital may add over the price at first point of sale on the devices they cover. Ask for the invoice and the MRP sticker with the batch number so the margin can be checked.",
+          "This looks like a device or implant that NPPA has not fixed a ceiling price for. Ask for the invoice and the MRP sticker with the batch number, and check that what you are charged is not above the printed MRP.",
         money: 0,
-        source: (G.PRICE_CAPS && G.PRICE_CAPS.marginCapped && G.PRICE_CAPS.marginCapped.source) || "NPPA trade margin order",
+        source: "Invoice and MRP check",
         ids: [l.id]
       });
     }
@@ -362,11 +373,11 @@
       .join("\n\n");
 
     const capKeys = new Set(high.filter(f => f.capKey).map(f => f.capKey));
-    const stentPara = [...capKeys].some(k => /stent/.test(k))
+    const stentPara = [...capKeys].some(k => /^(bms|des)$/.test(k))
       ? `\nUnder the Drugs (Prices Control) Order, 2013, the ceiling price for a bare metal coronary stent is ₹10,762.15 and for a drug eluting stent ₹39,186.03, exclusive of GST, and the ceiling applies whatever the brand or room category. NPPA's notification of 12 February 2018 requires hospitals that bill patients directly to comply with these ceilings and to show the stent category, brand, manufacturer and batch number separately on the bill.\n`
       : "";
-    const kneePara = [...capKeys].some(k => /knee/.test(k))
-      ? `\nNPPA's order of 14 November 2025 (S.O. 5190(E)) keeps in force the ceiling prices for orthopaedic knee implants notified on 16 August 2017 (S.O. 2668(E)), and those ceilings apply component by component. I ask for the component-wise break-up with the MRP sticker and batch number for each component billed.\n`
+    const kneePara = [...capKeys].some(k => /^knee/.test(k))
+      ? `\nNPPA's order of 13 November 2026 (S.O. 6222(E)) keeps in force, to 15 January 2027, the ceiling prices for orthopaedic knee implants notified on 16 August 2017 (S.O. 2668(E)), and those ceilings apply component by component. I ask for the component-wise break-up with the MRP sticker and batch number for each component billed.\n`
       : "";
 
     return `To

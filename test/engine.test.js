@@ -38,7 +38,9 @@ t("drug eluting stent matches the DES cap, not BMS", () => {
 });
 
 t("revision knee beats primary knee; bare metal beats nothing else", () => {
-  assert.strictEqual(E.findCap("Revision knee replacement system").key, "knee_rev");
+  assert.strictEqual(E.findCap("Revision knee femoral component").key, "knee_rev");
+  // a whole revision knee system is not a single component
+  assert.strictEqual(E.findCap("Revision knee replacement system"), null);
   assert.strictEqual(E.findCap("Knee femoral component - titanium").key, "knee");
   // a whole knee implant line is not the femoral component, so no ceiling applies
   assert.strictEqual(E.findCap("Knee implant - titanium"), null);
@@ -240,10 +242,73 @@ t("a surgical package or a procedure fee is not the device itself", () => {
 });
 
 t("a knee-only bill does not quote coronary stent ceilings", () => {
-  const flags = E.auditBill(mk([["Revision knee replacement system", 1, 90000, 90000]]), 90000).flags;
+  const flags = E.auditBill(mk([["Revision knee femoral component", 1, 90000, 90000]]), 90000).flags;
   const letter = E.buildLetter({ hospital: "H" }, flags);
   assert.ok(!letter.includes("39,186.03"));
-  assert.ok(letter.includes("S.O. 5190(E)"));
+  assert.ok(letter.includes("S.O. 6222(E)"));
+});
+
+t("a whole knee system is not priced against a component ceiling", () => {
+  const r = E.auditBill(mk([["Knee replacement system", 1, 110000, 110000]]), 110000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a biliary or hip implant is not priced against the coronary or knee ceiling", () => {
+  const r = E.auditBill(mk([
+    ["Biliary metal stent", 1, 45000, 45000],
+    ["Hip femoral component", 1, 90000, 90000]
+  ]), 135000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a hyphen in a description does not make a charge negative", () => {
+  const p = E.parseBillText(`Room charge - 3 days 3 4500 13500
+Investigations - 2D Echo 1 2500 2500
+Grand Total 16000`);
+  assert.strictEqual(p.lines.length, 2);
+  assert.strictEqual(p.lines[0].amount, 13500);
+  assert.strictEqual(p.lines[1].amount, 2500);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("a device size does not hide the device name", () => {
+  const p = E.parseBillText(`Coronary Stent 3.0x18 Drug Eluting 1 165000 165000
+Grand Total 165000`);
+  assert.ok(/stent/i.test(p.lines[0].name));
+  assert.ok(E.auditBill(p.lines, p.statedTotal, p.credits).flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a test name with a number in it is not a line that fails to multiply out", () => {
+  const p = E.parseBillText(`T3 T4 TSH 650.00
+Grand Total 650`);
+  assert.strictEqual(p.lines.length, 1);
+  assert.ok(!E.auditBill(p.lines, p.statedTotal, p.credits).flags.some(f => f.code === "Line maths"));
+});
+
+t("a stent billed twice is not claimed twice", () => {
+  const rows = mk([
+    ["Drug eluting stent", 1, 165000, 165000],
+    ["Drug eluting stent", 1, 165000, 165000]
+  ]);
+  const r = E.auditBill(rows, 330000);
+  assert.ok(r.contestable < 330000, "contestable cannot exceed what was billed");
+});
+
+t("a line with a real charge word still parses when it starts with a serial", () => {
+  const p = E.parseBillText(`1 Nursing care 3 800 2400
+2 Nursing care 3 800 2400
+Grand Total 4800`);
+  assert.strictEqual(p.lines.length, 2);
+  assert.ok(E.auditBill(p.lines, p.statedTotal, p.credits).flags.some(f => f.code === "Repeat"));
+});
+
+t("a device charge is not mistaken for a contact line", () => {
+  const p = E.parseBillText(`Mobile X-Ray 1 800.00 800.00
+Steinmann pin 1 1200.00 1200.00
+Urine culture colony count 1 600.00 600.00
+Grand Total 2600`);
+  assert.strictEqual(p.lines.length, 3);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
 });
 
 t("the letter cites the state law, not only the central act", () => {

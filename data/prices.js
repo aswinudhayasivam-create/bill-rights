@@ -39,28 +39,29 @@ G.PRICE_CAPS = {
       key: "knee",
       label: "Knee implant, femoral component (titanium alloy)",
       cap: 51563,
-      effective: "ceiling kept in force to 15 November 2026",
+      effective: "ceiling kept in force to 15 January 2027",
       match: [
         ["femoral", "component"],
         ["femoral", "knee"],
         ["knee", "femoral"]
       ],
-      source: "NPPA knee implant ceiling price notification, Nov 2025"
+      source: "NPPA order S.O. 6222(E) of 13 November 2026, keeping the 2017 ceilings in force"
     },
     {
       key: "knee_rev",
-      label: "Revision knee replacement system",
+      label: "Revision knee, femoral component",
       cap: 83547,
       priority: 2,
-      effective: "current ceiling",
+      effective: "ceiling kept in force to 15 January 2027",
       match: [
-        ["revision", "knee"]
+        ["revision", "femoral"],
+        ["femoral", "revision"]
       ],
-      source: "NPPA knee implant ceiling price notification, Nov 2025"
+      source: "NPPA order S.O. 6222(E) of 13 November 2026, keeping the 2017 ceilings in force"
     }
   ],
-  // Devices under the trade-margin order are not price-capped, but the hospital
-  // may add at most 4% over the price at first point of sale.
+  // Devices with no fixed ceiling: the flag asks for the invoice and the MRP
+  // sticker rather than asserting a margin figure.
   marginCapped: {
     hospitalPct: 4,
     distributorPct: 12,

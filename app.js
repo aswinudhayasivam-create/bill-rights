@@ -61,13 +61,21 @@ function renderAudit() {
 
   if (!state.flags.length) {
     v.className = "verdict clean";
-    v.innerHTML = `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
-      <p class="sub">The lines add up, nothing repeats, and no device is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`;
+    v.innerHTML = state.statedTotal
+      ? `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
+      <p class="sub">The lines add up, nothing repeats, and no device is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`
+      : `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
+      <p class="sub">Nothing repeats and no device is above its ceiling. There is no stated total on these lines, so type the total from the paper to check the arithmetic.</p>`;
   } else if (!state.contestable && state.potential) {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Potentially contestable on this bill</p>
       <p class="amount">${E.money(state.potential)}</p>
       <p class="sub">${state.flags.length} charge${state.flags.length > 1 ? "s" : ""} to question, none of them a clear overcharge on its own.</p>`;
+  } else if (!state.contestable && !state.potential) {
+    v.className = "verdict";
+    v.innerHTML = `<p class="label">Documents to request</p>
+      <p class="amount">${state.flags.length} charge${state.flags.length > 1 ? "s" : ""}</p>
+      <p class="sub">Nothing here is a clear overcharge, but ask the hospital for the paperwork behind ${state.flags.length > 1 ? "these charges" : "this charge"} before you pay.</p>`;
   } else {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Contestable on this bill</p>
@@ -108,9 +116,9 @@ function adopt(parsed) {
   state.lines = parsed.lines.map(l => ({ ...l, id: nextId() }));
   state.statedTotal = parsed.statedTotal || 0;
   state.credits = parsed.credits || 0;
-  // never wipe a field the user has already typed
+  // a parsed header replaces the old one, but a field the user typed is kept
   const fresh = Object.fromEntries(Object.entries(parsed.meta || {}).filter(([, v]) => v));
-  state.meta = { ...state.meta, ...fresh };
+  state.meta = { hospital: "", patient: "", billNo: "", date: "", ...fresh, ...(state.metaTyped || {}) };
   syncMetaInputs();
   render();
 }
@@ -158,6 +166,7 @@ const SAMPLE_B = {
 };
 
 function loadSample(s) {
+  state.metaTyped = {};
   state.meta = { ...s.meta };
   state.statedTotal = s.statedTotal;
   state.credits = 0;
@@ -303,6 +312,14 @@ function wire() {
     if (Number.isNaN(i) || !k) return;
     const l = state.lines[i];
     if (!l) return;
+    if (e.target.dataset.credit) {
+      state.credits = E.num(e.target.value);
+      const r = E.auditBill(state.lines, state.statedTotal, state.credits);
+      Object.assign(state, r);
+      $("#lineSum").textContent = E.money(state.sum || 0);
+      renderAudit();
+      return;
+    }
     if (k === "name") l.name = e.target.value;
     else {
       l[k] = E.num(e.target.value);
@@ -330,7 +347,7 @@ function wire() {
   }
 
   $("#linesBody").addEventListener("click", e => {
-    const del = e.target.dataset.del;
+    const del = e.target.closest("[data-del]")?.dataset.del;
     if (del === undefined) return;
     state.lines.splice(Number(del), 1);
     render();
@@ -355,6 +372,7 @@ function wire() {
     const el = $("#m" + k[0].toUpperCase() + k.slice(1));
     el.addEventListener("input", () => {
       state.meta[k] = el.value;
+      state.metaTyped = { ...(state.metaTyped || {}), [k]: el.value };
       $("#letter").textContent = E.buildLetter(state.meta, state.flags);
     });
   });
