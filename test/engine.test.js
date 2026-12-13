@@ -316,4 +316,53 @@ t("the letter cites the state law, not only the central act", () => {
   assert.ok(letter.includes("where the State has adopted it"));
 });
 
+t("a capped device billed twice still gets its ceiling flag once", () => {
+  const rows = mk([
+    ["Coronary stent - Drug Eluting (DES)", 1, 165000, 165000],
+    ["Coronary stent - Drug Eluting (DES)", 1, 165000, 165000]
+  ]);
+  const r = E.auditBill(rows, 330000);
+  assert.ok(r.flags.some(f => f.code === "Ceiling price"), "ceiling flag missing");
+  assert.ok(E.buildLetter({ hospital: "H" }, r.flags).includes("12 February 2018"));
+});
+
+t("a bill with only paperwork to ask for still gets a letter", () => {
+  const r = E.auditBill(mk([["Pacemaker", 1, 120000, 120000]]), 120000);
+  assert.ok(r.flags.some(f => f.level === "info"));
+  const letter = E.buildLetter({ hospital: "H" }, r.flags);
+  assert.ok(letter.includes("Before paying it"));
+});
+
+t("an outside-package note is not a package rate", () => {
+  const r = E.auditBill(mk([
+    ["ICU stay (outside package)", 1, 15000, 15000],
+    ["Room charge", 1, 5000, 5000]
+  ]), 20000);
+  assert.ok(!r.flags.some(f => f.code === "Package"));
+});
+
+t("a clinical advance is a charge, not a credit", () => {
+  const p = E.parseBillText(`Advance life support ambulance 4500.00
+Grand Total 4500`);
+  assert.strictEqual(p.credits, 0);
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("a positive round off is not a credit", () => {
+  const p = E.parseBillText(`Room 999.50
+Round off 0.50
+Grand Total 1000`);
+  assert.strictEqual(p.credits, 0);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("duplicate negative lines do not produce negative money", () => {
+  const r = E.auditBill(mk([
+    ["Cancelled test", 1, -1000, -1000],
+    ["Cancelled test", 1, -1000, -1000]
+  ]), 0);
+  assert.ok(r.contestable >= 0);
+});
+
 console.log(`\n${pass} passing`);

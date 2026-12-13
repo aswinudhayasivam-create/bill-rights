@@ -117,8 +117,13 @@
         continue;
       }
       if (CREDIT_RE.test(line) && numbers.length) {
+        const clinicalAdvance = /^\s*advance\b/i.test(line) && /(ambulance|life\s*support|care|treatment|therapy)/i.test(line);
+        const roundOff = /round\s*off/i.test(line);
+        if (roundOff && !NEG_RE.test(line)) continue;
+        if (!clinicalAdvance) {
         credits += Math.abs(numbers[numbers.length - 1]);
         continue;
+        }
       }
       // a tax row is part of the total, not a charge on top of it
       if (TAX_RE.test(line) && numbers.length && !HEADER_RE.test(line)) {
@@ -221,6 +226,7 @@
     }
     for (const [, group] of groups) {
       if (group.length < 2) continue;
+      if (Number(group[0].amount || 0) <= 0) continue;
       const excess = group.slice(1).reduce((a, l) => a + Number(l.amount || 0), 0);
       const perDayRows = DAILY_RE.test(group[0].name) && group.every(l => (Number(l.qty) || 1) === 1);
       const daily = perDayRows;
@@ -243,7 +249,9 @@
     }
 
     // 3. ceiling prices. A line already claimed as a repeat is not claimed twice.
-    const repeatIds = new Set(flags.filter(f => /^Repeat/.test(f.code)).flatMap(f => f.ids || []));
+    const repeatIds = new Set(
+      flags.filter(f => /^Repeat/.test(f.code)).flatMap(f => (f.ids || []).slice(1))
+    );
     for (const l of lines) {
       if (repeatIds.has(l.id)) continue;
       if (NOT_DEVICE_RE.test(l.name)) continue;
@@ -274,7 +282,9 @@
     }
 
     // 4. package plus itemised
-    const pkg = lines.filter(l => /package/i.test(l.name));
+    const pkg = lines.filter(
+      l => /package/i.test(l.name) && !/(outside|excluded|not\s*(?:in|part\s*of)|excluding)/i.test(l.name)
+    );
     if (pkg.length) {
       const inside = lines.filter(
         l =>
@@ -363,7 +373,31 @@
   function buildLetter(meta, flags) {
     const m = meta || {};
     const high = (flags || []).filter(f => f.level !== "info");
-    if (!high.length) return "Nothing to dispute on this bill yet. Load a bill or add its lines.";
+    const info = (flags || []).filter(f => f.level === "info");
+    if (!high.length && !info.length) return "Nothing to dispute on this bill yet. Load a bill or add its lines.";
+    if (!high.length) {
+      const asks = info
+        .map((f, i) => `${i + 1}. ${f.title}\n   ${f.detail}`)
+        .join("\n\n");
+      return `To
+The Medical Superintendent
+${m.hospital || "[hospital name]"}
+
+Subject: Request for the paperwork behind bill ${m.billNo || "[bill number]"}${m.date ? ` dated ${m.date}` : ""}${
+        m.patient ? ` - patient ${m.patient}` : ""
+      }
+
+Sir or Madam,
+
+I am writing about the itemised bill issued to us. Before paying it, I ask for the following.
+
+${asks}
+
+I request a written reply to each point above, with the invoice and the MRP sticker wherever a device is billed.
+
+Yours faithfully,
+${m.patient || "[your name]"}${m.date ? `\n${m.date}` : ""}`;
+    }
 
     const items = high
       .map(

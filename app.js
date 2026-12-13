@@ -241,7 +241,7 @@ async function readBillImage(blob) {
       }
     });
     window.__lastOcr = data.text;
-    const parsed = E.parseBillText(data.text, state.meta);
+    const parsed = E.parseBillText(data.text, {});
     if (!parsed.lines.length) throw new Error("no lines");
     adopt(parsed);
     setStatus(`Read ${parsed.lines.length} lines on this device. Check them against the paper before relying on the audit.`);
@@ -292,7 +292,7 @@ function wire() {
   $("#parsePaste").addEventListener("click", () => {
     const text = $("#pasteBox").value;
     if (!text.trim()) return;
-    adopt(E.parseBillText(text, state.meta));
+    adopt(E.parseBillText(text, {}));
   });
 
   $("#sampleA").addEventListener("click", () => loadSample(SAMPLE_A));
@@ -307,19 +307,19 @@ function wire() {
   });
 
   $("#linesBody").addEventListener("input", e => {
+    if (e.target.dataset.credit) {
+      state.credits = E.num(e.target.value);
+      const rc = E.auditBill(state.lines, state.statedTotal, state.credits);
+      Object.assign(state, rc);
+      $("#lineSum").textContent = E.money(state.sum || 0);
+      renderAudit();
+      return;
+    }
     const i = Number(e.target.dataset.i);
     const k = e.target.dataset.k;
     if (Number.isNaN(i) || !k) return;
     const l = state.lines[i];
     if (!l) return;
-    if (e.target.dataset.credit) {
-      state.credits = E.num(e.target.value);
-      const r = E.auditBill(state.lines, state.statedTotal, state.credits);
-      Object.assign(state, r);
-      $("#lineSum").textContent = E.money(state.sum || 0);
-      renderAudit();
-      return;
-    }
     if (k === "name") l.name = e.target.value;
     else {
       l[k] = E.num(e.target.value);
