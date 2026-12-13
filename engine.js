@@ -128,7 +128,11 @@
         }
       }
       // a header field carries at most a date, never a rate and an amount
-      if (META_FIELD_RE.test(line) && numbers.length <= 2) continue;
+      if (
+        META_FIELD_RE.test(line) &&
+        (numbers.length <= 2 || numbers.some(n => n >= 1900 && n <= 2100))
+      )
+        continue;
 
       // a tax row is part of the total, not a charge on top of it
       if (TAX_RE.test(line) && numbers.length && !HEADER_RE.test(line)) {
