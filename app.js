@@ -237,7 +237,7 @@ async function readBillImage(blob) {
     adopt(parsed);
     setStatus(`Read ${parsed.lines.length} lines on this device. Check them against the paper before relying on the audit.`);
   } catch (err) {
-    setStatus("Could not read that image. Paste the bill text instead, or type the lines in below.");
+    setStatus("Could not read that image. Whatever bill was already on screen is unchanged; paste the text instead, or type the lines in below.");
     $("#pasteWrap").hidden = false;
   }
 }
