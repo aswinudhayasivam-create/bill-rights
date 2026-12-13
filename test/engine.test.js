@@ -411,4 +411,13 @@ t("a renal stent and a hip stem are not coronary or knee implants", () => {
   assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
 });
 
+t("money already received is a payment, not a charge", () => {
+  const p = E.parseBillText(`Room charge 5000.00
+Amount Received 5000.00
+Grand Total 5000`);
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(p.credits, 5000);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
 console.log(`\n${pass} passing`);

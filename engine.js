@@ -68,7 +68,7 @@
   const TOTAL_RE = /(net\s*amount|amount\s*payable|total\s*amount|sub\s*total|gross\s*total|total\s*charges|balance\s*due|amount\s*due|remaining\s*amount|^total\b)/i;
   // bill header fields ("Admission 10 September 2026") are not charges
   const META_FIELD_RE = /^\s*(bill\b|admission|discharge|date\b|patient\b|facility|billing\s*contact|stay\b|department|deposit\s*reference|address\b|contact\b|uhid|ip\s*no)/i;
-  const CREDIT_RE = /\b(discount|concession|advance|deposit|paid|refund|return|credit\s*note|round\s*off|less)\b/i;
+  const CREDIT_RE = /\b(discount|concession|advance|deposit|paid|refund|return|credit\s*note|round\s*off|less|amount\s*received|received\s*in\s*cash)\b/i;
   // tax rows sit inside the total on most bills, so they are held apart from the
   // charge lines and added back once
   const TAX_RE = /^\s*(cgst|sgst|igst|cess|gst)\b/i;
