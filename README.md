@@ -42,7 +42,7 @@ The audit itself is a rule engine, not a language model, so the same bill gives 
 node test/engine.test.js
 ```
 
-35 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
+48 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
 
 ## Limits
 
@@ -51,7 +51,7 @@ node test/engine.test.js
 - For a device with no notified ceiling the app does not assert a margin figure: two reviewers disagreed about whether a 4% hospital margin applies beyond the devices named in NPPA's trade margin orders, so the flag asks for the invoice, the MRP sticker and the batch number and lets the paper answer.
 - Ceilings are exclusive of GST. GST on these devices is 5% (CBIC notification 9/2025-CT(R) from 22 September 2025), so a bill is only flagged when the line is above the ceiling plus 5%; a stent at the ceiling with 5% GST is left alone.
 - A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.
-- A bill that prints CGST and SGST rows, subtotals, section totals or page numbers is handled: tax rows are counted once, and the subtotals are not read as charges. A credit printed as `-1,500.00` or `(1,500.00)` is taken off the total.
+- A bill that prints CGST and SGST rows, subtotals, section totals, page numbers, header fields such as admission and discharge dates, or money already received is handled: tax rows are counted once, header fields and subtotals are not read as charges, and a payment, a deposit or a credit printed as `-1,500.00` or `(1,500.00)` comes off the total.
 - Reading a photo is best effort. OCR misreads digits, and address, phone and GSTIN lines have been seen read as charges, so those are now recognised and skipped; the parsed table is editable because a wrong line has to be correctable by hand. The app tells you how many lines it read and asks you to check them against the paper before relying on the audit.
 
 ## Sample bill
