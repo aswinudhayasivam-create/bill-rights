@@ -374,7 +374,7 @@
     const m = meta || {};
     const high = (flags || []).filter(f => f.level !== "info");
     const info = (flags || []).filter(f => f.level === "info");
-    if (!high.length && !info.length) return "Nothing to dispute on this bill yet. Load a bill or add its lines.";
+    if (!high.length && !info.length) return "Nothing to dispute on this bill. The audit found no charge to question.";
     if (!high.length) {
       const asks = info
         .map((f, i) => `${i + 1}. ${f.title}\n   ${f.detail}`)
