@@ -37,6 +37,13 @@ function renderTable() {
     body.appendChild(tr);
   });
 
+  if (state.credits) {
+    const tr = document.createElement("tr");
+    tr.className = "creditRow";
+    tr.innerHTML = `<td><em>Less: advances, discounts and credits</em></td><td class="num"></td><td class="num"></td><td class="num"><input data-credit="1" value="${state.credits}" inputmode="decimal"></td><td></td>`;
+    body.appendChild(tr);
+  }
+
   $("#lineSum").textContent = E.money(state.sum || 0);
   $("#statedTotal").value = state.statedTotal ? state.statedTotal : "";
 }
@@ -56,6 +63,11 @@ function renderAudit() {
     v.className = "verdict clean";
     v.innerHTML = `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
       <p class="sub">The lines add up, nothing repeats, and no device is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`;
+  } else if (!state.contestable && state.potential) {
+    v.className = "verdict";
+    v.innerHTML = `<p class="label">Potentially contestable on this bill</p>
+      <p class="amount">${E.money(state.potential)}</p>
+      <p class="sub">${state.flags.length} charge${state.flags.length > 1 ? "s" : ""} to question, none of them a clear overcharge on its own.</p>`;
   } else {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Contestable on this bill</p>
@@ -96,7 +108,9 @@ function adopt(parsed) {
   state.lines = parsed.lines.map(l => ({ ...l, id: nextId() }));
   state.statedTotal = parsed.statedTotal || 0;
   state.credits = parsed.credits || 0;
-  state.meta = { ...state.meta, ...parsed.meta };
+  // never wipe a field the user has already typed
+  const fresh = Object.fromEntries(Object.entries(parsed.meta || {}).filter(([, v]) => v));
+  state.meta = { ...state.meta, ...fresh };
   syncMetaInputs();
   render();
 }
@@ -147,7 +161,7 @@ function loadSample(s) {
   state.meta = { ...s.meta };
   state.statedTotal = s.statedTotal;
   state.credits = 0;
-  state.lines = s.lines.map(([name, qty, rate, amount]) => ({ id: nextId(), name, qty, rate, amount }));
+  state.lines = s.lines.map(([name, qty, rate, amount]) => ({ id: nextId(), name, qty, rate, amount, hasQty: true }));
   syncMetaInputs();
   render();
   setStatus("");
@@ -241,7 +255,9 @@ function wire() {
     if (e.target === drop || e.target.classList.contains("dzTitle")) fileInput.click();
   });
   fileInput.addEventListener("change", () => {
-    if (fileInput.files[0]) readBillImage(fileInput.files[0]);
+    const picked = fileInput.files[0];
+    if (picked) readBillImage(picked);
+    fileInput.value = "";
   });
   ["dragenter", "dragover"].forEach(ev =>
     drop.addEventListener(ev, e => {
@@ -290,7 +306,10 @@ function wire() {
     if (k === "name") l.name = e.target.value;
     else {
       l[k] = E.num(e.target.value);
-      if (k === "qty" || k === "rate") {
+      // a line typed by hand follows its own qty and rate; a line read off a
+      // paper bill keeps the amount that was printed, so a corrected qty or rate
+      // still shows up as a line that does not multiply out
+      if ((k === "qty" || k === "rate") && l.manual) {
         l.amount = Math.round((Number(l.qty) || 0) * (Number(l.rate) || 0) * 100) / 100;
         const cell = e.target.closest("tr")?.querySelector('input[data-k="amount"]');
         if (cell) cell.value = l.amount;
@@ -318,7 +337,7 @@ function wire() {
   });
 
   $("#addLine").addEventListener("click", () => {
-    state.lines.push({ id: nextId(), name: "", qty: 1, rate: 0, amount: 0 });
+    state.lines.push({ id: nextId(), name: "", qty: 1, rate: 0, amount: 0, hasQty: true, manual: true });
     render();
     const inputs = document.querySelectorAll('#linesBody input[data-k="name"]');
     inputs[inputs.length - 1]?.focus();

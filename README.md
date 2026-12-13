@@ -13,9 +13,9 @@ Read the bill before you pay it. Bill Rights audits an itemised Indian hospital 
    - the same charge repeated at the same amount
    - lines that do not multiply out (qty x rate vs amount)
    - items billed separately inside a package rate
-   - charges above the NPPA ceiling price for cardiac stents and knee implants
-   - notified devices with no ceiling price, where the hospital may add at most 4%
-3. It produces a dispute letter to the medical superintendent, citing the ceiling prices and the consumer helpline.
+   - charges above the NPPA ceiling price for cardiac stents and for the notified components of knee implants
+   - notified devices with no fixed ceiling price, where NPPA's trade margin orders cap what may be added over the first point of sale price
+3. It produces a dispute letter to the medical superintendent, citing the ceiling prices, the State's clinical establishments law (the central Act where the State has adopted it) and the consumer helpline.
 
 Every flag shows the amount in question and the rule it comes from. Nothing is sent anywhere: the letter is copied or printed from your own browser.
 
@@ -34,7 +34,7 @@ python3 -m http.server 8000
 
 Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js` (parsing and audit rules, no DOM), `data/prices.js` (ceiling prices), `demo-bill.js` (the synthetic sample bill), `test/engine.test.js`.
 
-The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time and the site keeps working offline after the first load.
+The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. The reader library is fetched from a CDN the first time a photo is read, so that first read needs a connection; pasted text and typed lines work with no connection at all.
 
 ## Tests
 
@@ -42,13 +42,15 @@ The audit itself is a rule engine, not a language model, so the same bill gives 
 node test/engine.test.js
 ```
 
-15 tests, covering parsing (including the case below), each audit rule, and the letter.
+27 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
 
 ## Limits
 
 - The audit only checks what is on the page. Whether a procedure was necessary, whether a room rent respects a state cap, or whether a consumable rate is fair cannot be told from a bill, and Bill Rights does not pretend otherwise.
-- Ceiling prices are the NPPA prices revised from 1 April 2026. They cover notified devices and scheduled drugs, not consumables or room rates, so the contestable figure is a floor, not a total.
+- Ceiling prices are the NPPA prices revised from 1 April 2026, kept in force by the order of 14 November 2025. They cover the devices in `data/prices.js`: cardiac stents, and the knee implant ceilings, which NPPA fixes component by component (a whole-implant line therefore asks for the component-wise break-up rather than accusing anyone). No scheduled-drug ceilings are included yet, and nothing here covers consumables or room rates, so the contestable figure is a floor, not a total.
+- Ceilings are exclusive of GST. GST on these devices is 5% (CBIC notification 9/2025-CT(R) from 22 September 2025), so a bill is only flagged when the line is above the ceiling plus 5%; a stent at the ceiling with 5% GST is left alone.
 - A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.
+- A bill that prints CGST and SGST rows, subtotals, section totals or page numbers is handled: tax rows are counted once, and the subtotals are not read as charges. A credit printed as `-1,500.00` or `(1,500.00)` is taken off the total.
 - Reading a photo is best effort. OCR misreads digits, and address, phone and GSTIN lines have been seen read as charges, so those are now recognised and skipped; the parsed table is editable because a wrong line has to be correctable by hand. The app tells you how many lines it read and asks you to check them against the paper before relying on the audit.
 
 ## Sample bill

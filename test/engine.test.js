@@ -39,7 +39,9 @@ t("drug eluting stent matches the DES cap, not BMS", () => {
 
 t("revision knee beats primary knee; bare metal beats nothing else", () => {
   assert.strictEqual(E.findCap("Revision knee replacement system").key, "knee_rev");
-  assert.strictEqual(E.findCap("Knee implant - titanium").key, "knee");
+  assert.strictEqual(E.findCap("Knee femoral component - titanium").key, "knee");
+  // a whole knee implant line is not the femoral component, so no ceiling applies
+  assert.strictEqual(E.findCap("Knee implant - titanium"), null);
   assert.strictEqual(E.findCap("Bare metal stent").key, "bms");
 });
 
@@ -145,6 +147,108 @@ Room charge 3 4500 13500
 Total 13500`);
   assert.strictEqual(p.lines.length, 1);
   assert.strictEqual(p.lines[0].amount, 13500);
+});
+
+t("a sub total or gross total is not a charge", () => {
+  const p = E.parseBillText(`Room Charges 1 20000.00 20000.00
+Nursing Charges 1 5000.00 5000.00
+Sub Total 25000.00
+Discount 2500.00
+Grand Total 22500.00`);
+  assert.strictEqual(p.lines.length, 2);
+  assert.strictEqual(p.statedTotal, 22500);
+  assert.strictEqual(p.credits, 2500);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("a section total is not a charge either", () => {
+  const p = E.parseBillText(`Room Charges 1 10000.00 10000.00
+Total Room Charges 10000.00
+Grand Total 10000.00`);
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(p.statedTotal, 10000);
+});
+
+t("page furniture on a multi-page bill is not a charge", () => {
+  const p = E.parseBillText(`Page 1 of 3
+Room Charges 1 20000.00 20000.00
+Page 2 of 3
+Nursing Charges 1 5000.00 5000.00
+Page 3 of 3
+Pharmacy 1 3000.00 3000.00
+Grand Total 28000.00`);
+  assert.strictEqual(p.lines.length, 3);
+  assert.ok(!p.lines.some(l => /page/i.test(l.name)));
+  const r = E.auditBill(p.lines, p.statedTotal, p.credits);
+  assert.strictEqual(r.flags.length, 0);
+});
+
+t("CGST and SGST rows are tax, not charges on top of the total", () => {
+  const p = E.parseBillText(`Room Charges 1 20000.00 20000.00
+Coronary stent - drug eluting 1 39186.03 39186.03
+CGST 9% 5326.74
+SGST 9% 5326.74
+Grand Total 69839.51`);
+  assert.strictEqual(p.lines.filter(l => !l.tax).length, 2);
+  const r = E.auditBill(p.lines, p.statedTotal, p.credits);
+  assert.strictEqual(Math.round(r.sum * 100) / 100, 69839.51);
+  assert.strictEqual(r.flags.length, 0);
+});
+
+t("a credit in brackets takes money off", () => {
+  const p = E.parseBillText(`Room Charges 1 20000.00 20000.00
+Pharmacy Return (1500.00)
+Grand Total 18500.00`);
+  assert.strictEqual(p.credits, 1500);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("an advance and a balance due do not invent an arithmetic gap", () => {
+  const p = E.parseBillText(`Room Charges 1 289350.00 289350.00
+Grand Total 289350.00
+Advance Paid 50000.00
+Balance Due 239350.00`);
+  assert.strictEqual(p.statedTotal, 289350);
+  assert.strictEqual(p.credits, 50000);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("an HSN code does not become a unit rate", () => {
+  const p = E.parseBillText(`Drug Eluting Stent HSN 90219090 1 39186.03 39186.03
+Grand Total 39186.03`);
+  assert.strictEqual(p.lines[0].rate, 39186.03);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("a stent billed with 5% GST is not over the ceiling", () => {
+  const r = E.auditBill(mk([["Drug eluting stent", 1, 41145.33, 41145.33]]), 41145.33);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a stent billed with 12% GST is still over the ceiling", () => {
+  const r = E.auditBill(mk([["Drug eluting stent", 1, 43888.35, 43888.35]]), 43888.35);
+  assert.ok(r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a surgical package or a procedure fee is not the device itself", () => {
+  const r = E.auditBill(mk([
+    ["TKR surgical package", 1, 145000, 145000],
+    ["Post-TKR physiotherapy", 5, 1000, 5000],
+    ["Coronary DES implantation charges", 1, 45000, 45000]
+  ]), 195000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a knee-only bill does not quote coronary stent ceilings", () => {
+  const flags = E.auditBill(mk([["Revision knee replacement system", 1, 90000, 90000]]), 90000).flags;
+  const letter = E.buildLetter({ hospital: "H" }, flags);
+  assert.ok(!letter.includes("39,186.03"));
+  assert.ok(letter.includes("S.O. 5190(E)"));
+});
+
+t("the letter cites the state law, not only the central act", () => {
+  const letter = E.buildLetter({ hospital: "H" }, E.auditBill(A, 289350).flags);
+  assert.ok(letter.includes("where the State has adopted it"));
 });
 
 console.log(`\n${pass} passing`);

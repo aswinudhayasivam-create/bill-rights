@@ -25,6 +25,10 @@
 
   const caps = () => (G.PRICE_CAPS && G.PRICE_CAPS.devices) || [];
 
+  // a package or a procedure is not the device itself, so a device ceiling
+  // does not apply to its price
+  const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b)/i;
+
   function findCap(name) {
     const t = tokens(name);
     // most specific pattern first: sum of the token lengths it requires
@@ -32,7 +36,8 @@
       .slice()
       .sort((a, b) => {
         const weight = x => Math.max(...x.match.map(m => m.reduce((n, p) => n + p.length, 0)));
-        return weight(b) - weight(a);
+        // a more specific device wins: a revision knee is not a primary knee
+        return (b.priority || 0) - (a.priority || 0) || weight(b) - weight(a);
       });
     for (const c of ordered) {
       for (const pat of c.match) {
@@ -49,9 +54,16 @@
   }
 
   /* ---------------- parsing ---------------- */
-  const GRAND_TOTAL_RE = /(grand\s*total|net\s*amount\s*payable|total\s*bill\s*amount|final\s*bill\s*amount)/i;
-  const TOTAL_RE = /(net\s*amount|amount\s*payable|total\s*amount|^total\b)/i;
-  const CREDIT_RE = /\b(discount|concession|advance|deposit|paid|refund|balance\s*due|round\s*off)\b/i;
+  const GRAND_TOTAL_RE = /(grand\s*total|net\s*amount\s*payable|total\s*bill\s*amount|final\s*bill\s*amount|bill\s*total)/i;
+  const TOTAL_RE = /(net\s*amount|amount\s*payable|total\s*amount|sub\s*total|gross\s*total|total\s*charges|balance\s*due|amount\s*due|^total\b)/i;
+  const CREDIT_RE = /\b(discount|concession|advance|deposit|paid|refund|return|credit\s*note|round\s*off|less)\b/i;
+  // tax rows sit inside the total on most bills, so they are held apart from the
+  // charge lines and added back once
+  const TAX_RE = /\b(cgst|sgst|igst|cess)\b|^\s*gst\b|\bgst\s*@/i;
+  // page furniture is not a charge
+  const PAGE_RE = /^\s*(page\s*\d+\s*(of|\/)\s*\d+|continued)\s*$/i;
+  // a credit printed as -1,500.00 or (1,500.00) takes money off, it does not add
+  const NEG_RE = /(^|\s)[-\u2013]\s*(?:\u20b9|rs\.?|inr)?\s*\d|\(\s*(?:\u20b9|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*\)\s*$/i;
   const HEADER_RE = /\b(bill\s*(no|number)|uhid|admitted|discharged|gstin|gst\s*no|age|sex|gender|phone|tel|mob|mobile|ip\s*no|reg\s*no)\b/i;
   const NUMBER_RE = /(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?/gi;
 
@@ -66,6 +78,7 @@
     for (const raw of String(text || "").split(/\r?\n/)) {
       const line = raw.replace(/\s+/g, " ").trim();
       if (!line) continue;
+      if (PAGE_RE.test(line)) continue;
 
       // header facts, wherever they appear
       const billNo = line.match(/bill\s*(?:no\.?|number)\s*[:#-]?\s*([A-Za-z0-9\/-]+)/i);
@@ -78,6 +91,9 @@
       // numbers, after dropping a leading serial number and any dosage tokens
       const body = line
         .replace(/^\s*\d{1,3}\s*[.)]\s+/, " ")
+        .replace(/\b(?:hsn|sac)(?:\s*code)?\s*[:#-]?\s*\d{4,8}\b/gi, " ")
+        .replace(/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/g, " ")
+        .replace(/\b\d{8}\b/g, " ")
         .replace(/\b\d+(?:\.\d+)?\s*(?:mg|ml|mcg|gm|g|mm|cm|iu|%)\b/gi, " ");
       const numbers = (body.match(NUMBER_RE) || []).map(num).filter(n => Number.isFinite(n));
 
@@ -95,6 +111,21 @@
         credits += Math.abs(numbers[numbers.length - 1]);
         continue;
       }
+      // a tax row is part of the total, not a charge on top of it
+      if (TAX_RE.test(line) && !HEADER_RE.test(line)) {
+        const t = numbers[numbers.length - 1];
+        const tname = line
+          .replace(NUMBER_RE, " ")
+          .replace(/[\s.:@\-\u2013\u2014(]+$/, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        lines.push({ id: `l${++id}`, name: tname || "GST", qty: 1, rate: 0, amount: Math.abs(t), hasQty: false, tax: true });
+        continue;
+      }
+
+      // "Total Room Charges 13,500" is a section subtotal, not a charge
+      if (/^\s*total\b/i.test(line)) continue;
+
       // header lines carry at most one number, charge lines carry rate and amount
       const idLike = /\d{2,}\s*\/\s*\d{2,}/.test(line);
       if (HEADER_RE.test(line) && (numbers.length < 2 || idLike)) continue;
@@ -124,6 +155,11 @@
         rate = numbers[0];
       }
 
+      if (NEG_RE.test(line)) {
+        amount = -Math.abs(amount);
+        rate = -Math.abs(rate);
+      }
+
       lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty });
     }
 
@@ -135,15 +171,21 @@
   const DAILY_RE = /(room|nursing|bed|doctor|consultation|visit|diet|attendant|monitor|oxygen|dressing|physio)/i;
 
   function auditBill(inputLines, statedTotal, credits) {
-    const lines = (inputLines || []).filter(l => (Number(l.amount) || 0) !== 0 || l.name);
+    const all = (inputLines || []).filter(l => (Number(l.amount) || 0) !== 0 || l.name);
+    const lines = all.filter(l => !l.tax);
+    const tax = all.filter(l => l.tax).reduce((a, l) => a + (Number(l.amount) || 0), 0);
     const flags = [];
     const sum = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0);
-    const net = sum - (Number(credits) || 0);
+    const net = sum - (Number(credits) || 0) + tax;
 
-    // 1. lines against the stated total
+    // 1. lines against the stated total. A bill may state the gross total or the
+    // balance left after an advance, so either one counts as a match.
     if (statedTotal > 0) {
       const diff = statedTotal - net;
-      if (Math.abs(diff) >= 1) {
+      const gross = sum + tax;
+      const matchesGross = Math.abs(statedTotal - gross) < 1;
+      const matchesNet = Math.abs(statedTotal - net) < 1;
+      if (!matchesGross && !matchesNet) {
         flags.push({
           level: "high",
           code: "Arithmetic",
@@ -191,11 +233,16 @@
 
     // 3. ceiling prices
     for (const l of lines) {
+      if (NOT_DEVICE_RE.test(l.name)) continue;
       const cap = findCap(l.name);
       if (!cap) continue;
       const qty = Number(l.qty) || 1;
       const perUnit = (Number(l.amount) || 0) / qty;
-      if (perUnit > cap.cap * 1.0001) {
+      const gstPct = (G.PRICE_CAPS && G.PRICE_CAPS.gstPct) || 0;
+      // the ceiling is exclusive of GST, so a bill that adds GST on the capped
+      // price is not over the ceiling
+      const capWithTax = cap.cap * (1 + gstPct / 100);
+      if (perUnit > capWithTax * 1.0001) {
         const excess = (perUnit - cap.cap) * qty;
         flags.push({
           level: "high",
@@ -203,9 +250,13 @@
           title: `${cap.label} is billed above the legal ceiling`,
           detail: `Charged ${money(perUnit)} per unit against a ceiling price of ${money(
             cap.cap
-          )} (${cap.effective}), exclusive of GST. The cap applies whatever the brand or room category. Excess: ${money(excess)}.`,
+          )} (${cap.effective}), exclusive of GST; with ${gstPct}% GST the most a bill can show is ${money(
+            capWithTax
+          )}. The cap applies whatever the brand or room category. Above the ceiling by: ${money(excess)}.`,
           money: excess,
           source: cap.source,
+          capKey: cap.key,
+          capLabel: cap.label,
           ids: [l.id]
         });
       }
@@ -241,13 +292,14 @@
 
     // 5. notified device with no fixed ceiling
     for (const l of lines) {
+      if (NOT_DEVICE_RE.test(l.name)) continue;
       if (findCap(l.name) || !isMarginCapped(l.name)) continue;
       flags.push({
         level: "info",
         code: "Invoice",
         title: `Ask for the invoice for “${l.name}”`,
         detail:
-          "This looks like a notified device. It has no fixed ceiling price, but the hospital may add at most 4% over the price at first point of sale. Ask for the invoice and the MRP sticker with the batch number.",
+          "This looks like a notified device with no fixed ceiling price. NPPA's trade margin orders cap what a hospital may add over the price at first point of sale on the devices they cover. Ask for the invoice and the MRP sticker with the batch number so the margin can be checked.",
         money: 0,
         source: (G.PRICE_CAPS && G.PRICE_CAPS.marginCapped && G.PRICE_CAPS.marginCapped.source) || "NPPA trade margin order",
         ids: [l.id]
@@ -293,7 +345,7 @@
 
     const contestable = flags.filter(f => f.level === "high").reduce((a, f) => a + (f.money || 0), 0);
     const potential = flags.reduce((a, f) => a + (f.potential || 0), 0);
-    return { flags, sum: net, grossSum: sum, credits: Number(credits) || 0, contestable, potential };
+    return { flags, sum: net, grossSum: sum, tax, credits: Number(credits) || 0, contestable, potential };
   }
 
   /* ---------------- letter ---------------- */
@@ -309,9 +361,12 @@
       )
       .join("\n\n");
 
-    const hasStent = high.some(f => /ceiling/i.test(f.code));
-    const stentPara = hasStent
+    const capKeys = new Set(high.filter(f => f.capKey).map(f => f.capKey));
+    const stentPara = [...capKeys].some(k => /stent/.test(k))
       ? `\nUnder the Drugs (Prices Control) Order, 2013, the ceiling price for a bare metal coronary stent is ₹10,762.15 and for a drug eluting stent ₹39,186.03, exclusive of GST, and the ceiling applies whatever the brand or room category. NPPA's notification of 12 February 2018 requires hospitals that bill patients directly to comply with these ceilings and to show the stent category, brand, manufacturer and batch number separately on the bill.\n`
+      : "";
+    const kneePara = [...capKeys].some(k => /knee/.test(k))
+      ? `\nNPPA's order of 14 November 2025 (S.O. 5190(E)) keeps in force the ceiling prices for orthopaedic knee implants notified on 16 August 2017 (S.O. 2668(E)), and those ceilings apply component by component. I ask for the component-wise break-up with the MRP sticker and batch number for each component billed.\n`
       : "";
 
     return `To
@@ -327,13 +382,13 @@ Sir or Madam,
 I am writing about the itemised bill issued to us. On checking it line by line, the following charges do not appear to be in order.
 
 ${items}
-${stentPara}
+${stentPara}${kneePara}
 I request:
 (a) a revised itemised bill with the above charges corrected, or explained in writing;
 (b) the implant invoice and the MRP sticker with the batch number, where a device is billed;
 (c) a written break-up of what the package rate includes, where a package was charged.
 
-If this is not resolved, I will place the matter before the District Registering Authority under the Clinical Establishments (Registration and Regulation) Act, 2010, and the National Consumer Helpline on 1915.
+If this is not resolved, I will place the matter before the District Registering Authority under the State's clinical establishments law (the Clinical Establishments (Registration and Regulation) Act, 2010, where the State has adopted it) and the National Consumer Helpline on 1915.
 
 Yours faithfully,
 ${m.patient || "[your name]"}${m.date ? `\n${m.date}` : ""}`;

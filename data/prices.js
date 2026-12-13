@@ -5,6 +5,9 @@
 // notification (S.O. 5190(E), 14 Nov 2025), NPPA trade-margin rationalisation order.
 G.PRICE_CAPS = {
   updated: "2026-12",
+  // GST on notified medical devices is 5% (CBIC notification 9/2025-CT(R),
+  // effective 22 September 2025). Ceilings are exclusive of GST.
+  gstPct: 5,
   devices: [
     {
       key: "bms",
@@ -34,14 +37,13 @@ G.PRICE_CAPS = {
     },
     {
       key: "knee",
-      label: "Primary knee replacement implant (titanium alloy)",
+      label: "Knee implant, femoral component (titanium alloy)",
       cap: 51563,
-      effective: "current ceiling",
+      effective: "ceiling kept in force to 15 November 2026",
       match: [
-        ["knee", "implant"],
-        ["knee", "prosthesis"],
-        ["tkr"],
-        ["knee", "replacement", "implant"]
+        ["femoral", "component"],
+        ["femoral", "knee"],
+        ["knee", "femoral"]
       ],
       source: "NPPA knee implant ceiling price notification, Nov 2025"
     },
@@ -49,6 +51,7 @@ G.PRICE_CAPS = {
       key: "knee_rev",
       label: "Revision knee replacement system",
       cap: 83547,
+      priority: 2,
       effective: "current ceiling",
       match: [
         ["revision", "knee"]
