@@ -3,7 +3,7 @@
 Read the bill before you pay it. Bill Rights audits an itemised Indian hospital bill in the browser and drafts the letter that questions it.
 
 **Live:** https://billrights-rho.vercel.app
-**Built for:** Rack It Up 2026, team Wiz Tech (solo entry), theme "AI for Everyday India".
+**Built:** December 2026.
 
 ## What it does
 
