@@ -1,4 +1,5 @@
-/* Bill Rights engine - pure functions, no DOM. Runs in the browser and in node. */
+/* Bill Rights engine - pure functions, no DOM. Runs in the browser and in node.
+   Rules are deliberately conservative: a flag is a question to put to the hospital. */
 (function (G) {
   const money = n =>
     "₹" + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString("en-IN", {
@@ -22,15 +23,20 @@
 
   const tokens = s => norm(s).split(" ").filter(Boolean);
 
+  const caps = () => (G.PRICE_CAPS && G.PRICE_CAPS.devices) || [];
+
   function findCap(name) {
     const t = tokens(name);
-    const caps = ((G.PRICE_CAPS && G.PRICE_CAPS.devices) || []).slice().sort((a, b) => {
-      const longest = x => Math.max(...x.match.map(m => m.length));
-      return longest(b) - longest(a);
-    });
-    for (const c of caps) {
+    // most specific pattern first: sum of the token lengths it requires
+    const ordered = caps()
+      .slice()
+      .sort((a, b) => {
+        const weight = x => Math.max(...x.match.map(m => m.reduce((n, p) => n + p.length, 0)));
+        return weight(b) - weight(a);
+      });
+    for (const c of ordered) {
       for (const pat of c.match) {
-        if (pat.every(p => t.some(tok => tok === p || tok.startsWith(p)))) return c;
+        if (pat.every(p => t.includes(p))) return c;
       }
     }
     return null;
@@ -39,22 +45,21 @@
   function isMarginCapped(name) {
     const t = tokens(name);
     const pats = (G.PRICE_CAPS && G.PRICE_CAPS.marginCapped && G.PRICE_CAPS.marginCapped.match) || [];
-    return pats.some(p => p.every(x => t.some(tok => tok === x || tok.startsWith(x))));
+    return pats.some(p => p.every(x => t.includes(x)));
   }
 
   /* ---------------- parsing ---------------- */
-  const TOTAL_RE = /(grand\s*total|net\s*amount|amount\s*payable|total\s*amount|^total\b)/i;
-  const META_RE = new RegExp(
-    "\\b(bill\\s*(no|number)|date|patient|uhid|admitted|discharged|gstin|gst|age|sex|gender|phone|tel|mob|mobile|ip\\s*no|reg\\s*no)\\b" +
-      "|\\d{1,2}[\\/.-]\\d{1,2}[\\/.-]\\d{2,4}",
-    "i"
-  );
+  const GRAND_TOTAL_RE = /(grand\s*total|net\s*amount\s*payable|total\s*bill\s*amount|final\s*bill\s*amount)/i;
+  const TOTAL_RE = /(net\s*amount|amount\s*payable|total\s*amount|^total\b)/i;
+  const CREDIT_RE = /\b(discount|concession|advance|deposit|paid|refund|balance\s*due|round\s*off)\b/i;
+  const HEADER_RE = /\b(bill\s*(no|number)|uhid|admitted|discharged|gstin|gst\s*no|age|sex|gender|phone|tel|mob|mobile|ip\s*no|reg\s*no)\b/i;
   const NUMBER_RE = /(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?/gi;
 
   function parseBillText(text, seedMeta) {
     const meta = { hospital: "", patient: "", billNo: "", date: "", ...(seedMeta || {}) };
     const lines = [];
     let statedTotal = 0;
+    let credits = 0;
     let firstNamed = "";
     let id = 0;
 
@@ -62,15 +67,7 @@
       const line = raw.replace(/\s+/g, " ").trim();
       if (!line) continue;
 
-      const numbers = (line.match(NUMBER_RE) || []).map(num).filter(n => Number.isFinite(n));
-
-      if (TOTAL_RE.test(line) && numbers.length) {
-        statedTotal = numbers[numbers.length - 1];
-        continue;
-      }
-
-      if (!firstNamed && !numbers.length && line.length > 3) firstNamed = line;
-
+      // header facts, wherever they appear
       const billNo = line.match(/bill\s*(?:no\.?|number)\s*[:#-]?\s*([A-Za-z0-9\/-]+)/i);
       if (billNo) meta.billNo = billNo[1];
       const date = line.match(/(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/);
@@ -78,51 +75,76 @@
       const patient = line.match(/patient\s*(?:name)?\s*[:\-]\s*([A-Za-z .]{3,40})/i);
       if (patient) meta.patient = patient[1].replace(/\s+(ip|uhid|age|sex|gender)\b.*$/i, "").trim();
 
-      if (META_RE.test(line)) continue;
+      // numbers, after dropping a leading serial number and any dosage tokens
+      const body = line
+        .replace(/^\s*\d{1,3}\s*[.)]\s+/, " ")
+        .replace(/\b\d+(?:\.\d+)?\s*(?:mg|ml|mcg|gm|g|mm|cm|iu|%)\b/gi, " ");
+      const numbers = (body.match(NUMBER_RE) || []).map(num).filter(n => Number.isFinite(n));
+
+      if (!firstNamed && !numbers.length && line.length > 3 && !HEADER_RE.test(line)) firstNamed = line;
+
+      if (GRAND_TOTAL_RE.test(line) && numbers.length) {
+        statedTotal = numbers[numbers.length - 1];
+        continue;
+      }
+      if (TOTAL_RE.test(line) && numbers.length && !CREDIT_RE.test(line)) {
+        statedTotal = statedTotal || numbers[numbers.length - 1];
+        continue;
+      }
+      if (CREDIT_RE.test(line) && numbers.length) {
+        credits += Math.abs(numbers[numbers.length - 1]);
+        continue;
+      }
+      // header lines carry at most one number, charge lines carry rate and amount
+      const idLike = /\d{2,}\s*\/\s*\d{2,}/.test(line);
+      if (HEADER_RE.test(line) && (numbers.length < 2 || idLike)) continue;
       if (!numbers.length) continue;
 
-      const firstNumAt = line.search(NUMBER_RE);
-      let name = line.slice(0, firstNumAt).replace(/[\s.:\-–—(]+$/, "").trim();
+      const firstNumAt = body.search(NUMBER_RE);
+      let name = body.slice(0, firstNumAt).replace(/[\s.:\-–—(]+$/, "").trim();
       if (name.length < 3) name = line;
 
-      let qty = 1, rate = 0, amount = 0;
+      let qty = 1, rate = 0, amount = 0, hasQty = false;
       if (numbers.length >= 3) {
         amount = numbers[numbers.length - 1];
         rate = numbers[numbers.length - 2];
         qty = numbers[numbers.length - 3] || 1;
-        if (qty > 1000) qty = 1;
+        hasQty = true;
+        if (qty > 10000) { qty = 1; hasQty = false; }
       } else if (numbers.length === 2) {
-        amount = numbers[1];
         rate = numbers[0];
+        amount = numbers[1];
       } else {
         amount = numbers[0];
         rate = numbers[0];
       }
-      if (rate > 0 && Math.abs(qty * rate - amount) > 1) qty = Math.max(1, Math.round(amount / rate));
 
-      lines.push({ id: `l${++id}`, name, qty, rate, amount });
+      lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty });
     }
 
     if (firstNamed && !meta.hospital) meta.hospital = firstNamed;
-    return { lines, statedTotal, meta };
+    return { lines, statedTotal, credits, meta };
   }
 
   /* ---------------- audit ---------------- */
-  function auditBill(inputLines, statedTotal) {
+  const DAILY_RE = /(room|nursing|bed|doctor|consultation|visit|diet|attendant|monitor|oxygen|dressing|physio)/i;
+
+  function auditBill(inputLines, statedTotal, credits) {
     const lines = (inputLines || []).filter(l => (Number(l.amount) || 0) !== 0 || l.name);
     const flags = [];
     const sum = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0);
+    const net = sum - (Number(credits) || 0);
 
     // 1. lines against the stated total
     if (statedTotal > 0) {
-      const diff = statedTotal - sum;
+      const diff = statedTotal - net;
       if (Math.abs(diff) >= 1) {
         flags.push({
           level: "high",
           code: "Arithmetic",
           title: "The lines do not add up to the stated total",
           detail:
-            `The itemised lines add up to ${money(sum)}, but the bill states ${money(statedTotal)}. ` +
+            `The itemised lines add up to ${money(net)}, but the bill states ${money(statedTotal)}. ` +
             (diff > 0
               ? `${money(diff)} is charged with no line to explain it.`
               : `The total is ${money(Math.abs(diff))} lower than the lines, so check what was removed.`),
@@ -140,20 +162,26 @@
       groups.get(key).push(l);
     }
     for (const [, group] of groups) {
-      if (group.length > 1) {
-        const excess = group.slice(1).reduce((a, l) => a + Number(l.amount || 0), 0);
-        flags.push({
-          level: "high",
-          code: "Repeat",
-          title: `“${group[0].name}” is charged ${group.length} times`,
-          detail: `The same charge at the same amount appears ${group.length} times. Unless the procedure genuinely repeated, ask for ${money(
-            excess
-          )} to be removed.`,
-          money: excess,
-          source: `Lines ${group.map(l => l.id).join(", ")}`,
-          ids: group.map(l => l.id)
-        });
-      }
+      if (group.length < 2) continue;
+      const excess = group.slice(1).reduce((a, l) => a + Number(l.amount || 0), 0);
+      const perDayRows = DAILY_RE.test(group[0].name) && group.every(l => (Number(l.qty) || 1) === 1);
+      const daily = perDayRows;
+      flags.push({
+        level: daily ? "medium" : "high",
+        code: daily ? "Repeat (per day)" : "Repeat",
+        title: `“${group[0].name}” is charged ${group.length} times`,
+        detail: daily
+          ? `This is normally a per-day charge, so check that ${group.length} days were actually billed. If the stay was shorter, ${money(
+              excess
+            )} comes off.`
+          : `The same charge at the same amount appears ${group.length} times. Unless the procedure genuinely repeated, ask for ${money(
+              excess
+            )} to be removed.`,
+        money: daily ? 0 : excess,
+        potential: daily ? excess : 0,
+        source: `Lines ${group.map(l => l.id).join(", ")}`,
+        ids: group.map(l => l.id)
+      });
     }
 
     // 3. ceiling prices
@@ -216,13 +244,14 @@
         detail:
           "This looks like a notified device. It has no fixed ceiling price, but the hospital may add at most 4% over the price at first point of sale. Ask for the invoice and the MRP sticker with the batch number.",
         money: 0,
-        source: G.PRICE_CAPS.marginCapped.source,
+        source: (G.PRICE_CAPS && G.PRICE_CAPS.marginCapped && G.PRICE_CAPS.marginCapped.source) || "NPPA trade margin order",
         ids: [l.id]
       });
     }
 
-    // 6. line that does not multiply out
+    // 6. line that does not multiply out, only where the bill printed a quantity
     for (const l of lines) {
+      if (!l.hasQty) continue;
       const qty = Number(l.qty) || 1;
       const rate = Number(l.rate) || 0;
       const amount = Number(l.amount) || 0;
@@ -235,6 +264,7 @@
             amount
           )}. Ask which number is right.`,
           money: 0,
+          potential: Math.abs(amount - qty * rate),
           source: "Line arithmetic",
           ids: [l.id]
         });
@@ -258,7 +288,7 @@
 
     const contestable = flags.filter(f => f.level === "high").reduce((a, f) => a + (f.money || 0), 0);
     const potential = flags.reduce((a, f) => a + (f.potential || 0), 0);
-    return { flags, sum, contestable, potential };
+    return { flags, sum: net, grossSum: sum, credits: Number(credits) || 0, contestable, potential };
   }
 
   /* ---------------- letter ---------------- */
@@ -274,6 +304,11 @@
       )
       .join("\n\n");
 
+    const hasStent = high.some(f => /ceiling/i.test(f.code));
+    const stentPara = hasStent
+      ? `\nUnder the Drugs (Prices Control) Order, 2013, the ceiling price for a bare metal coronary stent is ₹10,762.15 and for a drug eluting stent ₹39,186.03, exclusive of GST, and the ceiling applies whatever the brand or room category. NPPA's notification of 12 February 2018 requires hospitals that bill patients directly to comply with these ceilings and to show the stent category, brand, manufacturer and batch number separately on the bill.\n`
+      : "";
+
     return `To
 The Medical Superintendent
 ${m.hospital || "[hospital name]"}
@@ -287,9 +322,7 @@ Sir or Madam,
 I am writing about the itemised bill issued to us. On checking it line by line, the following charges do not appear to be in order.
 
 ${items}
-
-Under the Drugs (Prices Control) Order, 2013, the ceiling price for a bare metal coronary stent is ₹10,692.69 and for a drug eluting stent ₹38,933.14, exclusive of GST, and the ceiling applies whatever the brand or room category. NPPA's notification of 12 February 2018 requires hospitals that bill patients directly to comply with these ceilings and to show the stent category, brand, manufacturer and batch number separately on the bill.
-
+${stentPara}
 I request:
 (a) a revised itemised bill with the above charges corrected, or explained in writing;
 (b) the implant invoice and the MRP sticker with the batch number, where a device is billed;

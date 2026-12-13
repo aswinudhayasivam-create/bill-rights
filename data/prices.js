@@ -9,20 +9,20 @@ G.PRICE_CAPS = {
     {
       key: "bms",
       label: "Bare metal coronary stent (BMS)",
-      cap: 10692.69,
-      effective: "April 2025",
+      cap: 10762.15,
+      effective: "from 1 April 2026",
       match: [
         ["stent", "bare"],
         ["bms"],
         ["stent", "metal"]
       ],
-      source: "NPPA ceiling price, quoted in PIB release 13 Feb 2026"
+      source: "NPPA ceiling price notification, revised from 1 April 2026"
     },
     {
       key: "des",
       label: "Drug eluting / bioresorbable coronary stent (DES)",
-      cap: 38933.14,
-      effective: "April 2025",
+      cap: 39186.03,
+      effective: "from 1 April 2026",
       match: [
         ["stent", "eluting"],
         ["stent", "drug"],
@@ -30,7 +30,7 @@ G.PRICE_CAPS = {
         ["stent", "bioresorbable"],
         ["stent", "coated"]
       ],
-      source: "NPPA ceiling price, quoted in PIB release 13 Feb 2026"
+      source: "NPPA ceiling price notification, revised from 1 April 2026"
     },
     {
       key: "knee",

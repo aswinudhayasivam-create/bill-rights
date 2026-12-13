@@ -5,6 +5,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const state = {
   lines: [],
   statedTotal: 0,
+  credits: 0,
   meta: { hospital: "", patient: "", billNo: "", date: "" },
   flags: [],
   contestable: 0,
@@ -78,7 +79,7 @@ function renderAudit() {
 }
 
 function render() {
-  const res = E.auditBill(state.lines, state.statedTotal);
+  const res = E.auditBill(state.lines, state.statedTotal, state.credits);
   Object.assign(state, res);
   renderTable();
   renderAudit();
@@ -94,6 +95,7 @@ function syncMetaInputs() {
 function adopt(parsed) {
   state.lines = parsed.lines.map(l => ({ ...l, id: nextId() }));
   state.statedTotal = parsed.statedTotal || 0;
+  state.credits = parsed.credits || 0;
   state.meta = { ...state.meta, ...parsed.meta };
   syncMetaInputs();
   render();
@@ -144,6 +146,7 @@ const SAMPLE_B = {
 function loadSample(s) {
   state.meta = { ...s.meta };
   state.statedTotal = s.statedTotal;
+  state.credits = 0;
   state.lines = s.lines.map(([name, qty, rate, amount]) => ({ id: nextId(), name, qty, rate, amount }));
   syncMetaInputs();
   render();
@@ -168,15 +171,53 @@ function loadScript(src) {
   });
 }
 
+function preprocess(blob) {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const targetW = Math.min(2000, Math.max(1400, img.width));
+        const scale = targetW / img.width;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = frame.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const v = Math.max(0, Math.min(255, (g - 128) * 1.35 + 138));
+          d[i] = d[i + 1] = d[i + 2] = v;
+        }
+        ctx.putImageData(frame, 0, 0);
+        URL.revokeObjectURL(url);
+        resolve(canvas);
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        resolve(blob);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(blob);
+    };
+    img.src = url;
+  });
+}
+
 async function readBillImage(blob) {
-  setStatus("Starting the reader on this device…");
+  setStatus("Preparing the photo on this device…");
   try {
     await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
-    const { data } = await window.Tesseract.recognize(blob, "eng", {
+    const prepared = await preprocess(blob);
+    const { data } = await window.Tesseract.recognize(prepared, "eng", {
       logger: m => {
         if (m.status === "recognizing text") setStatus(`Reading the bill on this device… ${Math.round(m.progress * 100)}%`);
       }
     });
+    window.__lastOcr = data.text;
     const parsed = E.parseBillText(data.text, state.meta);
     if (!parsed.lines.length) throw new Error("no lines");
     adopt(parsed);
@@ -255,7 +296,7 @@ function wire() {
         if (cell) cell.value = l.amount;
       }
     }
-    const res = E.auditBill(state.lines, state.statedTotal);
+    const res = E.auditBill(state.lines, state.statedTotal, state.credits);
     Object.assign(state, res);
     $("#lineSum").textContent = E.money(state.sum || 0);
     renderAudit();
@@ -285,7 +326,7 @@ function wire() {
 
   $("#statedTotal").addEventListener("input", e => {
     state.statedTotal = E.num(e.target.value);
-    const res = E.auditBill(state.lines, state.statedTotal);
+    const res = E.auditBill(state.lines, state.statedTotal, state.credits);
     Object.assign(state, res);
     $("#lineSum").textContent = E.money(state.sum || 0);
     renderAudit();
