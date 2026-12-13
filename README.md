@@ -2,23 +2,26 @@
 
 Read the bill before you pay it. Bill Rights audits an itemised Indian hospital bill in the browser and drafts the letter that questions it.
 
-**Status:** in progress. Built for Rack It Up 2026.
+**Live:** https://billrights-rho.vercel.app
+**Built for:** Rack It Up 2026, team Wiz Tech (solo entry), theme "AI for Everyday India".
 
 ## What it does
 
 1. You give it a bill: a photo, pasted text, or typed lines.
-2. It rebuilds the bill as an editable table and audits it:
+2. It rebuilds the bill as an editable table you can correct, and audits it:
    - the lines against the stated total
    - the same charge repeated at the same amount
    - lines that do not multiply out (qty x rate vs amount)
    - items billed separately inside a package rate
    - charges above the NPPA ceiling price for cardiac stents and knee implants
-   - notified devices with no ceiling, where the hospital may add at most 4%
-3. It produces a dispute letter addressed to the medical superintendent, citing the ceiling prices and the consumer helpline.
+   - notified devices with no ceiling price, where the hospital may add at most 4%
+3. It produces a dispute letter to the medical superintendent, citing the ceiling prices and the consumer helpline.
+
+Every flag shows the amount in question and the rule it comes from. Nothing is sent anywhere: the letter is copied or printed from your own browser.
 
 ## Who it is for
 
-Anyone handed a hospital bill in India, usually at the worst moment to be doing arithmetic.
+Anyone handed a hospital bill in India, usually at the worst possible moment to be doing arithmetic.
 
 ## How it runs
 
@@ -29,7 +32,9 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Deployed on Vercel: https://billrights-rho.vercel.app
+Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js` (parsing and audit rules, no DOM), `data/prices.js` (ceiling prices), `demo-bill.js` (the synthetic sample bill), `test/engine.test.js`.
+
+The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time and the site keeps working offline after the first load.
 
 ## Tests
 
@@ -37,6 +42,15 @@ Deployed on Vercel: https://billrights-rho.vercel.app
 node test/engine.test.js
 ```
 
+15 tests, covering parsing (including the case below), each audit rule, and the letter.
+
 ## Limits
 
-NPPA ceiling prices cover notified devices and scheduled drugs, not consumables or room rates, so the contestable figure is a floor. A flag is a question to put to the hospital, not a finding of fraud.
+- The audit only checks what is on the page. Whether a procedure was necessary, whether a room rent respects a state cap, or whether a consumable rate is fair cannot be told from a bill, and Bill Rights does not pretend otherwise.
+- Ceiling prices are the NPPA prices revised from 1 April 2026. They cover notified devices and scheduled drugs, not consumables or room rates, so the contestable figure is a floor, not a total.
+- A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.
+- Reading a photo is best effort. OCR misreads digits, and address, phone and GSTIN lines have been seen read as charges, so those are now recognised and skipped; the parsed table is editable because a wrong line has to be correctable by hand. The app tells you how many lines it read and asks you to check them against the paper before relying on the audit.
+
+## Sample bill
+
+The "sample bill" buttons load a synthetic bill generated in the browser (`demo-bill.js`). No real patient data is used anywhere in this project.
