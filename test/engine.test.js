@@ -31,6 +31,13 @@ t("sample A: arithmetic, repeat and ceiling, exact contestable total", () => {
   assert.strictEqual(Math.round(r.sum), 284350);
 });
 
+t("a cobalt-chromium knee component is not held to the titanium ceiling", () => {
+  const r = E.auditBill(mk([["Knee implant cobalt chromium femoral component", 1, 60000, 60000]]), 60000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+  const t2 = E.auditBill(mk([["Knee implant titanium femoral component", 1, 60000, 60000]]), 60000);
+  assert.ok(t2.flags.some(f => f.code === "Ceiling price"));
+});
+
 t("a self-expanding stent is not priced against the coronary ceiling", () => {
   const r = E.auditBill(mk([["Self expanding metal stent", 1, 60000, 60000]]), 60000);
   assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
