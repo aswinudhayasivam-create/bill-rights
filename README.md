@@ -36,13 +36,17 @@ Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js
 
 The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. A device line is measured against the ceiling plus the GST a hospital may add, so the excess it reports is the amount actually owed. The reader library is fetched from a CDN the first time a photo is read, so that first read needs a connection; pasted text and typed lines work with no connection at all.
 
+- A device line is only priced against a ceiling when the line reads as that device. A stent named for another site (biliary, iliac, oesophageal, airway, self-expanding), a PTCA or angioplasty line that mentions a stent, and a drug-eluting balloon are left alone rather than accused.
+- Quantities printed as "(2 nos)" or "x2" are read as quantities, and a date written with a month name is not read as a quantity or a rate.
+- A payer's approved amount and a section total (TPA approved amount, pharmacy total) are treated as summary rows, not charges.
+
 ## Tests
 
 ```
 node test/engine.test.js
 ```
 
-49 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
+58 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
 
 ## Limits
 
