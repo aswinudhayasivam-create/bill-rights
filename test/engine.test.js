@@ -27,8 +27,19 @@ t("sample A: arithmetic, repeat and ceiling, exact contestable total", () => {
   const r = E.auditBill(A, 289350);
   const high = r.flags.filter(f => f.level === "high");
   assert.strictEqual(high.length, 3);
-  assert.strictEqual(Math.round(r.contestable * 100) / 100, 133213.97);
+  assert.strictEqual(Math.round(r.contestable * 100) / 100, 131254.67);
   assert.strictEqual(Math.round(r.sum), 284350);
+});
+
+t("the ceiling excess is measured from the ceiling plus GST, not the bare ceiling", () => {
+  // a hospital may add 5% GST on the ceiling, so a DES at 60,000 is over by
+  // 60,000 - 39,186.03*1.05, not by 60,000 - 39,186.03
+  const r = E.auditBill(mk([["Coronary stent - Drug Eluting (DES)", 1, 60000, 60000]]), 60000);
+  const cap = E.findCap("Coronary stent - Drug Eluting (DES)");
+  const lawful = cap.cap * 1.05;
+  const f = r.flags.find(x => x.code === "Ceiling price");
+  assert.ok(f, "expected a ceiling flag");
+  assert.strictEqual(Math.round(f.money * 100) / 100, Math.round((60000 - lawful) * 100) / 100);
 });
 
 t("drug eluting stent matches the DES cap, not BMS", () => {
