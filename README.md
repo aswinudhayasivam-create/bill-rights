@@ -34,7 +34,7 @@ python3 -m http.server 8000
 
 Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js` (parsing and audit rules, no DOM), `data/prices.js` (ceiling prices), `demo-bill.js` (the synthetic sample bill), `test/engine.test.js`.
 
-The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. The reader library is fetched from a CDN the first time a photo is read, so that first read needs a connection; pasted text and typed lines work with no connection at all.
+The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. A device line is measured against the ceiling plus the GST a hospital may add, so the excess it reports is the amount actually owed. The reader library is fetched from a CDN the first time a photo is read, so that first read needs a connection; pasted text and typed lines work with no connection at all.
 
 ## Tests
 
@@ -42,7 +42,7 @@ The audit itself is a rule engine, not a language model, so the same bill gives 
 node test/engine.test.js
 ```
 
-48 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
+49 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
 
 ## Limits
 
