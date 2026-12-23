@@ -281,14 +281,19 @@
       // price is not over the ceiling
       const capWithTax = cap.cap * (1 + gstPct / 100);
       if (perUnit > capWithTax * 1.0001) {
-        const excess = (perUnit - cap.cap) * qty;
+        // the most a hospital may lawfully bill is the ceiling plus the GST it
+        // may add on it, so the excess is measured from that figure, not from
+        // the bare ceiling, or the letter overstates what is owed
+        const excess = (perUnit - capWithTax) * qty;
         flags.push({
           level: "high",
           code: "Ceiling price",
           title: `${cap.label} is billed above the legal ceiling`,
           detail: `Charged ${money(perUnit)} per unit against a ceiling price of ${money(
             cap.cap
-          )} (${cap.effective}), exclusive of GST. The cap applies whatever the brand or room category. Above the ceiling by: ${money(excess)}.`,
+          )} (${cap.effective}), exclusive of GST. With ${gstPct}% GST the most that may be billed is ${money(
+            capWithTax
+          )}, and the cap applies whatever the brand or room category. Above that figure by: ${money(excess)}.`,
           money: excess,
           source: cap.source,
           capKey: cap.key,
@@ -389,6 +394,9 @@
   /* ---------------- letter ---------------- */
   function buildLetter(meta, flags) {
     const m = meta || {};
+    // the bill date goes in the subject; the letter itself is dated the day it
+    // is written, not the day of the bill
+    const today = new Date().toLocaleDateString("en-GB");
     const high = (flags || []).filter(f => f.level !== "info");
     const info = (flags || []).filter(f => f.level === "info");
     if (!high.length && !info.length) return "Nothing to dispute on this bill. The audit found no charge to question.";
@@ -413,7 +421,8 @@ ${asks}
 I request a written reply to each point above, with the invoice and the MRP sticker wherever a device is billed.
 
 Yours faithfully,
-${m.patient || "[your name]"}${m.date ? `\n${m.date}` : ""}`;
+${m.patient || "[your name]"}
+${today}`;
     }
 
     const items = high
@@ -453,7 +462,8 @@ I request:
 If this is not resolved, I will place the matter before the District Registering Authority under the State's clinical establishments law (the Clinical Establishments (Registration and Regulation) Act, 2010, where the State has adopted it) and the National Consumer Helpline on 1915.
 
 Yours faithfully,
-${m.patient || "[your name]"}${m.date ? `\n${m.date}` : ""}`;
+${m.patient || "[your name]"}
+${today}`;
   }
 
   G.Engine = { money, num, norm, findCap, isMarginCapped, parseBillText, auditBill, buildLetter };
