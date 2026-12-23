@@ -50,6 +50,8 @@ function renderTable() {
 
 function renderAudit() {
   const v = $("#verdict");
+  // the letter lists the disputed charges only; paperwork requests are not charges
+  const dispute = state.flags.filter(f => f.level !== "info");
 
   if (!state.lines.length) {
     v.className = "verdict";
@@ -63,14 +65,14 @@ function renderAudit() {
     v.className = "verdict clean";
     v.innerHTML = state.statedTotal
       ? `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
-      <p class="sub">The lines add up, nothing repeats, and no device is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`
+      <p class="sub">The lines add up, nothing repeats, and no line I recognised is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`
       : `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
       <p class="sub">Nothing repeats and no device is above its ceiling. There is no stated total on these lines, so type the total from the paper to check the arithmetic.</p>`;
   } else if (!state.contestable && state.potential) {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Potentially contestable on this bill</p>
       <p class="amount">${E.money(state.potential)}</p>
-      <p class="sub">${state.flags.length} charge${state.flags.length > 1 ? "s" : ""} to question, none of them a clear overcharge on its own.</p>`;
+      <p class="sub">${dispute.length} charge${dispute.length > 1 ? "s" : ""} to question, none of them a clear overcharge on its own.</p>`;
   } else if (!state.contestable && !state.potential) {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Documents to request</p>
@@ -80,7 +82,7 @@ function renderAudit() {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Contestable on this bill</p>
       <p class="amount">${E.money(state.contestable)}</p>
-      <p class="sub">${state.flags.length} charge${state.flags.length > 1 ? "s" : ""} to question${
+      <p class="sub">${dispute.length} charge${dispute.length > 1 ? "s" : ""} to question${
       state.potential ? `, plus ${E.money(state.potential)} inside a package that may already be paid for` : ""
     }.</p>`;
   }
@@ -113,6 +115,7 @@ function syncMetaInputs() {
 }
 
 function adopt(parsed) {
+  const narrow = typeof window !== "undefined" && window.innerWidth < 700;
   state.lines = parsed.lines.map(l => ({ ...l, id: nextId() }));
   state.statedTotal = parsed.statedTotal || 0;
   state.credits = parsed.credits || 0;
@@ -121,6 +124,10 @@ function adopt(parsed) {
   state.meta = { hospital: "", patient: "", billNo: "", date: "", ...fresh, ...(state.metaTyped || {}) };
   syncMetaInputs();
   render();
+  if (narrow) {
+    const v = $("#verdict");
+    if (v && v.scrollIntoView) v.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
 }
 
 /* ---------------- samples ---------------- */
@@ -291,7 +298,12 @@ function wire() {
   $("#parsePaste").addEventListener("click", () => {
     const text = $("#pasteBox").value;
     if (!text.trim()) return;
-    adopt(E.parseBillText(text, {}));
+    const parsed = E.parseBillText(text, {});
+    if (!parsed.lines.length) {
+      setStatus("That text did not look like a bill, so nothing on screen was changed. Paste the charge lines with their amounts.");
+      return;
+    }
+    adopt(parsed);
   });
 
   $("#sampleA").addEventListener("click", () => loadSample(SAMPLE_A));
