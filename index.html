@@ -5,9 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bill Rights - read the hospital bill before you pay it</title>
 <meta name="description" content="Audit an itemised Indian hospital bill in the browser: repeated charges, package double-billing and charges above the NPPA ceiling price, with a dispute letter.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23111318'/><path d='M8 6h13l4 4v16H8z' fill='%23fff'/><path d='M12 15h9M12 19h9M12 23h5' stroke='%239f1d20' stroke-width='1.6'/></svg>">
 </head>
@@ -21,7 +18,7 @@
       <path d="M8 11h10M8 15h10M8 19h10M8 23h6" stroke="currentColor" stroke-width="1.8"/>
     </svg>
     <div class="wordmark">
-      <span class="name">Bill Rights</span>
+      <h1 class="name">Bill Rights</h1>
       <span class="tag">Read the bill before you pay it</span>
     </div>
   </div>
@@ -41,7 +38,7 @@
     <div class="dropzone" id="drop">
       <svg class="dzIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
       <p class="dzTitle">Drop a photo of the itemised bill</p>
-      <p class="dzHint">JPG or PNG. The image is read in this browser and never uploaded.</p>
+      <p class="dzHint">JPG or PNG. The image is read in this browser and never uploaded. The reader itself is downloaded once, the first time you read a photo.</p>
       <div class="dzActions">
         <button class="btn" id="pick">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
@@ -60,7 +57,7 @@
         <span class="sep">/</span>
         <button class="link" id="sampleB">Sample bill B</button>
       </p>
-      <input type="file" id="file" accept="image/*" hidden>
+      <input type="file" id="file" accept="image/jpeg,image/png" hidden>
       <p class="ocr" id="ocrStatus" hidden></p>
     </div>
 
@@ -95,7 +92,7 @@
       <span class="step">02</span>
       <h2>The audit</h2>
     </div>
-    <div class="verdict" id="verdict">
+    <div class="verdict" id="verdict" aria-live="polite">
       <p class="empty">Load a bill to see what does not add up.</p>
     </div>
     <ul class="flags" id="flags"></ul>
@@ -121,7 +118,7 @@
 <footer>
   <div class="footCol">
     <h3>What this checks</h3>
-    <p>The lines against the stated total. Repeated charges. Lines that do not multiply out. Items billed separately inside a package rate. Charges above the NPPA ceiling price for cardiac stents and knee implants, and notified devices where the invoice, MRP sticker and trade margin need checking.</p>
+    <p>The lines against the stated total. Repeated charges. Lines that do not multiply out. Items billed separately inside a package rate. Charges above the NPPA ceiling price for coronary stents and for the femoral components of knee implants, and, for a device with no fixed ceiling, a request for the invoice and the MRP sticker so the margin can be checked.</p>
   </div>
   <div class="footCol">
     <h3>What it cannot check</h3>
