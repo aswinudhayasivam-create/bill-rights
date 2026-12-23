@@ -29,10 +29,10 @@ function renderTable() {
     const tr = document.createElement("tr");
     if (flagged.has(l.id)) tr.className = "flagged";
     tr.innerHTML = `
-      <td><input data-i="${i}" data-k="name" value="${escapeHtml(l.name)}" placeholder="Charge"></td>
-      <td class="num"><input data-i="${i}" data-k="qty" value="${l.qty}" inputmode="decimal"></td>
-      <td class="num"><input data-i="${i}" data-k="rate" value="${l.rate}" inputmode="decimal"></td>
-      <td class="num"><input data-i="${i}" data-k="amount" value="${l.amount}" inputmode="decimal"></td>
+      <td><input data-i="${i}" data-k="name" value="${escapeHtml(l.name)}" placeholder="Charge" aria-label="Charge, line ${i + 1}"></td>
+      <td class="num"><input data-i="${i}" data-k="qty" value="${l.qty}" inputmode="decimal" aria-label="Quantity, line ${i + 1}"></td>
+      <td class="num"><input data-i="${i}" data-k="rate" value="${l.rate}" inputmode="decimal" aria-label="Rate, line ${i + 1}"></td>
+      <td class="num"><input data-i="${i}" data-k="amount" value="${l.amount}" inputmode="decimal" aria-label="Amount, line ${i + 1}"></td>
       <td><button class="del" data-del="${i}" title="Remove line" aria-label="Remove line"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></td>`;
     body.appendChild(tr);
   });
@@ -240,7 +240,6 @@ async function readBillImage(blob) {
         if (m.status === "recognizing text") setStatus(`Reading the bill on this device… ${Math.round(m.progress * 100)}%`);
       }
     });
-    window.__lastOcr = data.text;
     const parsed = E.parseBillText(data.text, {});
     if (!parsed.lines.length) throw new Error("no lines");
     adopt(parsed);
