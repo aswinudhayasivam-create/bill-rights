@@ -55,7 +55,7 @@
           // the knee ceilings in force are the titanium femoral ones; another
           // material is priced differently, so ask for the material instead of
           // holding a cobalt-chromium implant to the titanium figure
-          if (/^knee/.test(c.key) && /cobalt|chrome|chromium|cocr|oxinium|ceramic|zirconia|polyethylene/.test(t.join(" "))) return null;
+          if (/^knee/.test(c.key) && /cobalt|chrome|chromium|co-?cr|co\s+cr|oxinium|ceramic|zirconia|polyethylene/.test(t.join(" "))) return null;
           return c;
         }
       }
