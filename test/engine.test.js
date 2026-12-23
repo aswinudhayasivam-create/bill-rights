@@ -31,6 +31,60 @@ t("sample A: arithmetic, repeat and ceiling, exact contestable total", () => {
   assert.strictEqual(Math.round(r.sum), 284350);
 });
 
+t("a self-expanding stent is not priced against the coronary ceiling", () => {
+  const r = E.auditBill(mk([["Self expanding metal stent", 1, 60000, 60000]]), 60000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("an iliac stent is not priced against the coronary ceiling", () => {
+  const r = E.auditBill(mk([["Iliac stent drug eluting", 1, 90000, 90000]]), 90000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a PTCA line that mentions a stent is a procedure, not a device price", () => {
+  const r = E.auditBill(mk([["PTCA with drug eluting stent", 1, 185000, 185000]]), 185000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a drug eluting balloon is not a stent", () => {
+  const r = E.auditBill(mk([["Drug eluting balloon for stent restenosis", 1, 60000, 60000]]), 60000);
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("(2 nos) is a quantity, so a lawful two-stent line stays lawful", () => {
+  const p = E.parseBillText("DES stents (2 nos) 82290", {});
+  assert.strictEqual(p.lines[0].qty, 2);
+  assert.strictEqual(p.lines[0].amount, 82290);
+  assert.ok(!E.auditBill(p.lines, 82290).flags.some(f => f.code === "Ceiling price"));
+});
+
+t("x2 is a quantity, and the excess is measured per stent", () => {
+  const p = E.parseBillText("Drug eluting stents x2 86000", {});
+  assert.strictEqual(p.lines[0].qty, 2);
+  const f = E.auditBill(p.lines, 86000).flags.find(x => x.code === "Ceiling price");
+  assert.ok(f, "expected a ceiling flag");
+  assert.strictEqual(Math.round(f.money), 3709);
+});
+
+t("a date written with a month name is not a quantity and a rate", () => {
+  const p = E.parseBillText("02-Dec-2026 CBC 450", {});
+  assert.strictEqual(p.lines[0].qty, 1);
+  assert.strictEqual(p.lines[0].amount, 450);
+  assert.strictEqual(p.lines[0].name, "CBC");
+});
+
+t("a TPA approved amount or a section total is not a charge", () => {
+  const p = E.parseBillText("TPA Approved Amount 250000\nPharmacy Total 18000\nNursing care 2400", {});
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(p.lines[0].name, "Nursing care");
+});
+
+t("the letter does not ask for an implant invoice when no device is in question", () => {
+  const r = E.auditBill(mk([["Nursing care", 1, 2400, 2400], ["Nursing care", 1, 2400, 2400]]), 4800);
+  const letter = E.buildLetter({ hospital: "H", patient: "P", billNo: "1", date: "02/12/2026" }, r.flags);
+  assert.ok(!/implant invoice/.test(letter));
+});
+
 t("the ceiling excess is measured from the ceiling plus GST, not the bare ceiling", () => {
   // a hospital may add 5% GST on the ceiling, so a DES at 60,000 is over by
   // 60,000 - 39,186.03*1.05, not by 60,000 - 39,186.03
