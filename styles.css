@@ -130,7 +130,7 @@ textarea{line-height:1.6;resize:vertical;font-family:var(--sans);font-size:14px}
 .lines .num{text-align:right}
 .lines td input{
   border:1px solid transparent;background:transparent;padding:6px 5px;
-  font-size:14px;border-radius:2px;min-width:0;
+  font-size:14px;border-radius:2px;min-width:0;width:100%;box-sizing:border-box;
 }
 .lines .num input{text-align:right;font-variant-numeric:tabular-nums}
 .lines td input:hover{border-color:var(--line);background:#fff}
@@ -212,12 +212,12 @@ footer p{font-size:13.5px;line-height:1.65;color:var(--ink-2);max-width:520px}
   .panel{padding:16px}
   .billMeta{grid-template-columns:1fr;gap:10px}
   .verdict .amount{font-size:34px}
-  .lines th:nth-child(1),.lines td:nth-child(1){width:32%}
-  .lines th:nth-child(2),.lines td:nth-child(2){width:10%}
-  .lines th:nth-child(3),.lines td:nth-child(3){width:20%}
-  .lines th:nth-child(4),.lines td:nth-child(4){width:28%}
+  .lines th:nth-child(1),.lines td:nth-child(1){width:26%}
+  .lines th:nth-child(2),.lines td:nth-child(2){width:9%}
+  .lines th:nth-child(3),.lines td:nth-child(3){width:25%}
+  .lines th:nth-child(4),.lines td:nth-child(4){width:30%}
   .lines th:nth-child(5),.lines td:nth-child(5){width:10%}
-  .lines td input{padding:6px 2px}
+  .lines td input{padding:6px 1px;font-size:15px}
   .lines td input{font-size:16px;padding:7px 4px}
   .totals{flex-direction:column;align-items:flex-start;gap:10px}
   .sumOfLines{text-align:left}
