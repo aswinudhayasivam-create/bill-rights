@@ -212,11 +212,12 @@ footer p{font-size:13.5px;line-height:1.65;color:var(--ink-2);max-width:520px}
   .panel{padding:16px}
   .billMeta{grid-template-columns:1fr;gap:10px}
   .verdict .amount{font-size:34px}
-  .lines th:nth-child(1),.lines td:nth-child(1){width:42%}
-  .lines th:nth-child(2),.lines td:nth-child(2){width:11%}
-  .lines th:nth-child(3),.lines td:nth-child(3){width:15%}
-  .lines th:nth-child(4),.lines td:nth-child(4){width:22%}
+  .lines th:nth-child(1),.lines td:nth-child(1){width:32%}
+  .lines th:nth-child(2),.lines td:nth-child(2){width:10%}
+  .lines th:nth-child(3),.lines td:nth-child(3){width:20%}
+  .lines th:nth-child(4),.lines td:nth-child(4){width:28%}
   .lines th:nth-child(5),.lines td:nth-child(5){width:10%}
+  .lines td input{padding:6px 2px}
   .lines td input{font-size:16px;padding:7px 4px}
   .totals{flex-direction:column;align-items:flex-start;gap:10px}
   .sumOfLines{text-align:left}
