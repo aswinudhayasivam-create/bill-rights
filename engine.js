@@ -34,9 +34,9 @@
 
   // a package or a procedure is not the device itself, so a device ceiling
   // does not apply to its price
-  const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b)/i;
+  const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b|ptca|angioplasty|cabg|bypass|balloon|bundle)/i;
 
-  const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|renal|hepatic|vascular|peripheral|aortic|carotid|hip\b|thr\b|shoulder|ankle|elbow|wrist)/i;
+  const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|renal|hepatic|vascular|peripheral|aortic|carotid|iliac|airway|enteral|prostat|self[\s-]?expand|non[\s-]?vascular|hip\b|thr\b|shoulder|ankle|elbow|wrist)/i;
 
   function findCap(name) {
     if (OTHER_SITE_RE.test(name)) return null;
@@ -100,6 +100,13 @@
       const patient = line.match(/patient\s*(?:name)?\s*[:\-]\s*([A-Za-z .]{3,40})/i);
       if (patient) meta.patient = patient[1].replace(/\s+(ip|uhid|age|sex|gender)\b.*$/i, "").trim();
 
+      // a quantity printed as "(2 nos)" or "x2" is a quantity, not a rate
+      const qtyMatch =
+        line.match(/\(\s*(\d{1,3})\s*(?:nos?|no\.?|units?|pcs?)\s*\)/i) ||
+        line.match(/\b(\d{1,3})\s*(?:nos?|no\.?|units?|pcs?)\b/i) ||
+        line.match(/[\u00d7x]\s*(\d{1,3})\b/i);
+      const qtyHint = qtyMatch ? Number(qtyMatch[1]) : 0;
+
       // numbers, after dropping a leading serial number and any dosage tokens
       const body = line
         .replace(/^\s*\d{1,3}\s*[.)]\s+/, " ")
@@ -109,11 +116,20 @@
         .replace(/\b\d{1,3}[A-Za-z]{1,2}\b/g, " ")
         .replace(/\b(?:hsn|sac)(?:\s*code)?\s*[:#-]?\s*\d{4,8}\b/gi, " ")
         .replace(/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/g, " ")
+        .replace(/\b\d{1,2}[\s\/.-](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\/.,-]*\d{2,4}\b/gi, " ")
+        .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{2,4}\b/gi, " ")
+        .replace(/\(\s*\d{1,3}\s*(?:nos?|no\.?|units?|pcs?)\s*\)/gi, " ")
+        .replace(/\b\d{1,3}\s*(?:nos?|no\.?|units?|pcs?)\b/gi, " ")
+        .replace(/[\u00d7x]\s*\d{1,3}\b/gi, " ")
         .replace(/\b\d{8}\b/g, " ")
         .replace(/\b\d+(?:\.\d+)?\s*(?:mg|ml|mcg|gm|g|mm|cm|iu|%)\b/gi, " ");
       const numbers = (body.match(NUMBER_RE) || []).map(num).filter(n => Number.isFinite(n));
 
       if (!firstNamed && !numbers.length && line.length > 3 && !HEADER_RE.test(line)) firstNamed = line;
+
+      // a payer's approved figure or a section total is a summary row, not a charge
+      if (/\b(tpa|approved\s*amount|sanctioned\s*amount|pharmacy\s*total|total\s*pharmacy)\b/i.test(line) && numbers.length)
+        continue;
 
       if (GRAND_TOTAL_RE.test(line) && numbers.length) {
         statedTotal = numbers[numbers.length - 1];
@@ -180,9 +196,11 @@
       } else if (numbers.length === 2) {
         rate = numbers[0];
         amount = numbers[1];
+        if (qtyHint > 1 && qtyHint <= 1000) { qty = qtyHint; hasQty = true; }
       } else {
         amount = numbers[0];
         rate = numbers[0];
+        if (qtyHint > 1 && qtyHint <= 1000) { qty = qtyHint; rate = amount / qty; hasQty = true; }
       }
 
       if (NEG_RE.test(line)) {
@@ -433,6 +451,10 @@ ${today}`;
       .join("\n\n");
 
     const capKeys = new Set(high.filter(f => f.capKey).map(f => f.capKey));
+    const deviceAsked = high.some(f => f.capKey || f.code === "Invoice");
+    const deviceAsk = deviceAsked
+      ? "(b) the implant invoice and the MRP sticker with the batch number, where a device is billed;\n"
+      : "";
     const stentPara = [...capKeys].some(k => /^(bms|des)$/.test(k))
       ? `\nUnder the Drugs (Prices Control) Order, 2013, the ceiling price for a bare metal coronary stent is ₹10,762.15 and for a drug eluting stent ₹39,186.03, exclusive of GST, and the ceiling applies whatever the brand or room category. NPPA's notification of 12 February 2018 requires hospitals that bill patients directly to comply with these ceilings and to show the stent category, brand, manufacturer and batch number separately on the bill.\n`
       : "";
@@ -456,8 +478,7 @@ ${items}
 ${stentPara}${kneePara}
 I request:
 (a) a revised itemised bill with the above charges corrected, or explained in writing;
-(b) the implant invoice and the MRP sticker with the batch number, where a device is billed;
-(c) a written break-up of what the package rate includes, where a package was charged.
+${deviceAsk}(c) a written break-up of what the package rate includes, where a package was charged.
 
 If this is not resolved, I will place the matter before the District Registering Authority under the State's clinical establishments law (the Clinical Establishments (Registration and Regulation) Act, 2010, where the State has adopted it) and the National Consumer Helpline on 1915.
 
