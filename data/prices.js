@@ -1,8 +1,12 @@
 (function(G){
 // Price caps fixed by the National Pharmaceutical Pricing Authority (NPPA) under
 // DPCO 2013 / para 19 notifications. Figures are ceiling prices, exclusive of GST.
-// Sources: PIB release 13 Feb 2026 (stent ceilings), NPPA knee-implant ceiling
-// notification (S.O. 5190(E), 14 Nov 2025), NPPA trade-margin rationalisation order.
+// Stents: NPPA order S.O. 1587(E) of 25 March 2026, which revised the coronary
+// stent ceiling prices with effect from 1 April 2026.
+// Knee: the ceilings notified by S.O. 2668(E) of 16 August 2017, kept in force
+// to 15 January 2027 by S.O. 6222(E) of 13 November 2026.
+// Trade margin: NPPA's trade margin rationalisation order of 2018. This file
+// carries no margin figure, because the order does not name every device.
 G.PRICE_CAPS = {
   updated: "2026-12",
   // GST on notified medical devices is 5% (CBIC notification 9/2025-CT(R),
@@ -19,7 +23,7 @@ G.PRICE_CAPS = {
         ["bms"],
         ["stent", "metal"]
       ],
-      source: "NPPA ceiling price notification, revised from 1 April 2026"
+      source: "NPPA order S.O. 1587(E) of 25 March 2026, ceiling revised from 1 April 2026"
     },
     {
       key: "des",
@@ -33,13 +37,14 @@ G.PRICE_CAPS = {
         ["stent", "bioresorbable"],
         ["stent", "coated"]
       ],
-      source: "NPPA ceiling price notification, revised from 1 April 2026"
+      source: "NPPA order S.O. 1587(E) of 25 March 2026, ceiling revised from 1 April 2026"
     },
     {
       key: "knee",
       label: "Knee implant, femoral component (titanium alloy)",
       cap: 51563,
       effective: "ceiling kept in force to 15 January 2027",
+      validUntil: "2027-01-15",
       match: [
         ["femoral", "component"],
         ["femoral", "knee"],
@@ -53,6 +58,7 @@ G.PRICE_CAPS = {
       cap: 83547,
       priority: 2,
       effective: "ceiling kept in force to 15 January 2027",
+      validUntil: "2027-01-15",
       match: [
         ["revision", "femoral"],
         ["femoral", "revision"]
