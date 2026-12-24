@@ -404,7 +404,7 @@
         flags.push({
           level: "high",
           code: "Ceiling price",
-          title: `${cap.label} is billed above the legal ceiling`,
+          title: `Billed above the legal ceiling: ${cap.label}`,
           detail: `Charged ${money(perUnit)} per unit against a ceiling price of ${money(
             cap.cap
           )} (${cap.effective}), exclusive of GST. With ${gstPct}% GST the most that may be billed is ${money(
