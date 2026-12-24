@@ -31,15 +31,87 @@ t("sample A: arithmetic, repeat and ceiling, exact contestable total", () => {
   assert.strictEqual(Math.round(r.sum), 284350);
 });
 
-t("a cobalt-chromium knee component is not held to the titanium ceiling", () => {
-  const r = E.auditBill(mk([["Knee implant cobalt chromium femoral component", 1, 60000, 60000]]), 60000);
-  assert.ok(!r.flags.some(f => f.code === "Ceiling price"));
-  for (const n of ["Femoral component Co-Cr", "Femoral component Co Cr", "Femoral component CoCr"]) {
-    const rr = E.auditBill(mk([[n, 1, 60000, 60000]]), 60000);
-    assert.ok(!rr.flags.some(f => f.code === "Ceiling price"), n + " should not be capped");
+const capFlag = (name, amount, ...rest) =>
+  E.auditBill(mk([[name, 1, amount, amount], ...rest]), 0).flags.find(f => f.code === "Ceiling price");
+
+t("a cobalt-chromium knee component is held to its own ceiling, not the titanium one", () => {
+  for (const n of ["Knee femoral component cobalt chromium", "Knee femoral component Co-Cr", "Knee femoral component Co Cr", "Knee femoral component CoCr"]) {
+    assert.strictEqual(E.findCap(n).cap, 32063.79, n);
   }
-  const t2 = E.auditBill(mk([["Knee implant titanium femoral component", 1, 60000, 60000]]), 60000);
-  assert.ok(t2.flags.some(f => f.code === "Ceiling price"));
+  assert.strictEqual(E.findCap("Knee implant titanium femoral component").cap, 51562.94);
+});
+
+t("every row of the NPPA knee table is reachable from a bill line", () => {
+  const rows = [
+    ["Knee femoral component oxidized zirconium", 51562.94],
+    ["Knee femoral component hi-flex", 34419.66],
+    ["Knee tibial tray titanium", 35332.73],
+    ["Knee tibial component oxidized zirconium", 32316.68],
+    ["Knee tibial component cobalt chromium", 22613.69],
+    ["Knee tibial insert", 12711.05],
+    ["Articulating surface", 12711.05],
+    ["Patella component", 5443.79],
+    ["Knee patella", 5443.79],
+    ["Knee all-poly tibial tray with insert", 17249.76],
+    ["Knee tibial tray with insert metal", 35332.73],
+    ["Revision knee femoral component", 83546.87],
+    ["Revision knee tibial component", 41553.82],
+    ["Revision knee tibial insert", 21122.97],
+    ["Revision knee patella component", 5443.79]
+  ];
+  for (const [n, cap] of rows) assert.strictEqual((E.findCap(n) || {}).cap, cap, n);
+});
+
+t("a knee part with no material printed gets the highest ceiling and says so", () => {
+  assert.strictEqual(E.findCap("Knee femoral component").cap, 51562.94);
+  assert.ok(!capFlag("Knee femoral component", 52000));
+  assert.ok(/does not name the material/.test(capFlag("Knee femoral component", 60000).detail));
+});
+
+t("a tray is priced on the tray-with-insert row even when the insert is not named", () => {
+  // NPPA prices a tibial tray with its insert; the bare tibial component ceiling
+  // is lower, and using it would accuse a hospital of a lawful price
+  assert.strictEqual(E.findCap("Knee tibial tray metal").cap, 35332.73);
+  assert.strictEqual(E.findCap("Knee tibial tray").cap, 35332.73);
+  assert.strictEqual(E.findCap("Knee tibial component").cap, 32316.68);
+  assert.ok(!capFlag("Knee tibial tray metal", 37000));
+  assert.ok(/polyethylene/.test(capFlag("Knee tibial tray polyethylene", 38000).detail));
+  assert.ok(!/does not name the material/.test(capFlag("Knee tibial tray polyethylene", 38000).detail));
+});
+
+t("a femoral component is a knee part only when the bill mentions a knee", () => {
+  assert.ok(!capFlag("Femoral component cobalt chromium", 60000));
+  assert.ok(capFlag("Femoral component cobalt chromium", 60000, ["TKR procedure charges", 1, 90000, 90000]));
+});
+
+t("other work around a knee is not one of the capped components", () => {
+  for (const n of ["Tibial nail", "Tibial plate knee", "Knee brace", "Patella fracture fixation", "Knee X-ray", "Knee implant set", "Knee femoral and tibial components", "Knee tibial augment component", "Femoral head hip implant"]) {
+    assert.strictEqual(E.findCap(n, true), null, n);
+  }
+});
+
+t("a coronary stent with no type printed is held to the higher ceiling only", () => {
+  assert.ok(!capFlag("Coronary stent", 41000));
+  const f = capFlag("Coronary stent", 55000);
+  assert.strictEqual(Math.round(f.money * 100) / 100, 13854.67);
+  assert.ok(/does not say whether/.test(f.detail));
+  for (const n of ["Stent", "Coronary covered stent graft", "Biliary stent"]) assert.ok(!capFlag(n, 120000), n);
+});
+
+t("a knee ceiling is not asserted on a bill dated after it lapses", () => {
+  const rows = mk([["Knee femoral component titanium", 1, 90000, 90000]]);
+  assert.ok(E.auditBill(rows, 0, 0, "15/01/2027").flags.some(f => f.code === "Ceiling price"));
+  const late = E.auditBill(rows, 0, 0, "16/01/2027");
+  assert.ok(late.flags.some(f => f.code === "Ceiling expired"));
+  assert.strictEqual(late.contestable, 0);
+});
+
+t("the letter numbers its requests in order and names NPPA only for a device price", () => {
+  const stent = E.buildLetter({}, E.auditBill(mk([["Coronary stent drug eluting", 1, 90000, 90000]]), 0).flags);
+  assert.ok(stent.includes("(b) the implant invoice") && !stent.includes("(c)"));
+  assert.ok(stent.includes("National Pharmaceutical Pricing Authority"));
+  const repeat = E.buildLetter({}, E.auditBill(mk([["Lab test", 1, 500, 500], ["Lab test", 1, 500, 500]]), 0).flags);
+  assert.ok(!repeat.includes("(b)") && !repeat.includes("National Pharmaceutical Pricing Authority"));
 });
 
 t("a self-expanding stent is not priced against the coronary ceiling", () => {
