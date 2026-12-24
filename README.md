@@ -15,7 +15,7 @@ Read the bill before you pay it. Bill Rights audits an itemised Indian hospital 
    - items billed separately inside a package rate
    - charges above the NPPA ceiling price for cardiac stents and for the notified components of knee implants
    - devices with no fixed ceiling price, where the invoice, the MRP sticker and the trade margin need checking
-3. It produces a dispute letter to the medical superintendent, citing the ceiling prices, the State's clinical establishments law (the central Act where the State has adopted it) and the consumer helpline.
+3. It produces a dispute letter to the medical superintendent, citing the ceiling prices, NPPA for a device price, the State's clinical establishments law (the central Act where the State has adopted it) and the consumer helpline.
 
 Every flag shows the amount in question and the rule it comes from. Nothing is sent anywhere: the letter is copied or printed from your own browser.
 
@@ -36,7 +36,10 @@ Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js
 
 The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. A device line is measured against the ceiling plus the GST a hospital may add, so the excess it reports is the amount actually owed. The reader library is fetched from a CDN the first time a photo is read, so that first read needs a connection; pasted text and typed lines work with no connection at all.
 
-- A knee component named as cobalt-chromium, Co-Cr, ceramic or polyethylene is not held to the titanium ceiling; the app asks for the material instead.
+- Knee parts are priced component by component and by material, from the fifteen rows of NPPA's table. If the bill does not name the material, the highest ceiling for that component is used and the flag says so. A "femoral component" is treated as a knee part only when the bill mentions a knee, because it could be a hip part.
+- A coronary stent with no type printed is held only to the higher, drug-eluting ceiling, and the flag asks for the type.
+- A knee ceiling is not asserted on a bill dated after 15 January 2027, when the order lapses. The app asks you to look up the current order instead.
+- A tibial tray is priced on NPPA's tray-with-insert row, because pricing it as a bare tibial component would question a price that is lawful under the tray ceiling.
 - A device line is only priced against a ceiling when the line reads as that device. A stent named for another site (biliary, iliac, oesophageal, airway, self-expanding), a PTCA or angioplasty line that mentions a stent, and a drug-eluting balloon are left alone rather than accused.
 - Quantities printed as "(2 nos)" or "x2" are read as quantities, and a date written with a month name is not read as a quantity or a rate.
 - A payer's approved amount and a section total (TPA approved amount, pharmacy total) are treated as summary rows, not charges.
@@ -47,12 +50,12 @@ The audit itself is a rule engine, not a language model, so the same bill gives 
 node test/engine.test.js
 ```
 
-59 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
+67 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
 
 ## Limits
 
 - The audit only checks what is on the page. Whether a procedure was necessary, whether a room rent respects a state cap, or whether a consumable rate is fair cannot be told from a bill, and Bill Rights does not pretend otherwise.
-- Ceiling prices are the NPPA prices revised from 1 April 2026, and the knee ceilings notified in 2017 and kept in force to 15 January 2027 by the order of 13 November 2026 (S.O. 6222(E)). They cover the devices in `data/prices.js`: coronary stents, and knee implant components. NPPA fixes the knee ceilings component by component, so a whole-implant line asks for the component-wise break-up instead of accusing anyone, and a stent in another duct (biliary, ureteric) or a hip component is never priced against a coronary or knee ceiling. No scheduled-drug ceilings are included yet, and nothing here covers consumables or room rates, so the contestable figure is a floor, not a total.
+- Ceiling prices are the NPPA prices revised from 1 April 2026, and the knee ceilings first notified in 2017, later revised, and kept in force to 15 January 2027 by the order of 13 November 2026 (S.O. 6222(E)). They cover the devices in `data/prices.js`: coronary stents, and knee implant components. NPPA fixes the knee ceilings component by component, so a whole-implant line asks for the component-wise break-up instead of accusing anyone, and a stent in another duct (biliary, ureteric) or a hip component is never priced against a coronary or knee ceiling. No scheduled-drug ceilings are included yet, and nothing here covers consumables or room rates, so the contestable figure is a floor, not a total.
 - For a device with no notified ceiling the app does not assert a margin figure: two reviewers disagreed about whether a 4% hospital margin applies beyond the devices named in NPPA's trade margin orders, so the flag asks for the invoice, the MRP sticker and the batch number and lets the paper answer.
 - Ceilings are exclusive of GST. GST on these devices is 5% (CBIC notification 9/2025-CT(R) from 22 September 2025), so a bill is only flagged when the line is above the ceiling plus 5%; a stent at the ceiling with 5% GST is left alone.
 - A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.

@@ -101,7 +101,7 @@ function renderAudit() {
 }
 
 function render() {
-  const res = E.auditBill(state.lines, state.statedTotal, state.credits);
+  const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
   Object.assign(state, res);
   renderTable();
   renderAudit();
@@ -320,7 +320,7 @@ function wire() {
   $("#linesBody").addEventListener("input", e => {
     if (e.target.dataset.credit) {
       state.credits = E.num(e.target.value);
-      const rc = E.auditBill(state.lines, state.statedTotal, state.credits);
+      const rc = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
       Object.assign(state, rc);
       $("#lineSum").textContent = E.money(state.sum || 0);
       renderAudit();
@@ -343,7 +343,7 @@ function wire() {
         if (cell) cell.value = l.amount;
       }
     }
-    const res = E.auditBill(state.lines, state.statedTotal, state.credits);
+    const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
     Object.assign(state, res);
     $("#lineSum").textContent = E.money(state.sum || 0);
     renderAudit();
@@ -373,7 +373,7 @@ function wire() {
 
   $("#statedTotal").addEventListener("input", e => {
     state.statedTotal = E.num(e.target.value);
-    const res = E.auditBill(state.lines, state.statedTotal, state.credits);
+    const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
     Object.assign(state, res);
     $("#lineSum").textContent = E.money(state.sum || 0);
     renderAudit();
@@ -384,7 +384,9 @@ function wire() {
     el.addEventListener("input", () => {
       state.meta[k] = el.value;
       state.metaTyped = { ...(state.metaTyped || {}), [k]: el.value };
-      $("#letter").textContent = E.buildLetter(state.meta, state.flags);
+      // the bill date decides whether a time-limited ceiling still applies
+      Object.assign(state, E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date));
+      renderAudit();
     });
   });
 

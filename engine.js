@@ -38,9 +38,72 @@
 
   const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|renal|hepatic|vascular|peripheral|aortic|carotid|iliac|airway|enteral|prostat|self[\s-]?expand|non[\s-]?vascular|hip\b|thr\b|shoulder|ankle|elbow|wrist)/i;
 
-  function findCap(name) {
+  // parts, tools and other work around a knee that are not one of NPPA's components
+  const NOT_KNEE_PART_RE = /(nail|plate|screw|wire|brace|immobili|x-?ray|\bmri\b|\bct\b|scan|fractur|fixation|tunnel|hinge|augment|wedge|\bstem|block|cement|spacer|\btrial|drill|\bsaw|extension|tendon|ligament|osteotomy|\bset\b|system)/i;
+
+  // Which knee ceiling applies to this line, or null if the line is not one
+  // component. Where the material is not printed, the highest ceiling for that
+  // component is used, so a doubt never becomes an accusation.
+  const KNEE_RE = /(\bknee|\btkr\b|\btka\b)/i;
+
+  function findKneeCap(name, kneeBill) {
+    const table = G.PRICE_CAPS && G.PRICE_CAPS.knee;
+    if (!table || NOT_KNEE_PART_RE.test(name)) return null;
+    const has = re => re.test(name);
+    const part = has(/component|implant|knee|prosthe/i);
+    const femoral = has(/femoral/i) && part;
+    const insert = has(/articulating\s*surface/i) || (has(/insert/i) && has(/tibial|knee|articulating/i));
+    const tray = has(/tibial/i) && has(/tray|base\s*plate|component|implant/i);
+    // a tray printed without the word "insert" is still NPPA's tray-with-insert
+    // row: pricing it as a bare tibial component would accuse the hospital on a
+    // lower ceiling than the one that applies
+    const trayWord = has(/\btray\b|base\s*plate/i);
+    const patella = has(/patell?ar?\b/i) && (has(/component|button|implant|prosthe/i) || KNEE_RE.test(name) || kneeBill);
+    if ([femoral, tray || insert, patella].filter(Boolean).length !== 1) return null;
+
+    // a femoral or tibial "component" can belong to a hip or an ankle, so the
+    // line, or another line on the same bill, has to say this is a knee
+    if (!KNEE_RE.test(name) && !kneeBill && !insert && !patella && !has(/tray/i)) return null;
+
+    const system = has(/revision/i) ? "revision" : "primary";
+    let component = femoral ? "femoral" : patella ? "patella" : trayWord ? "trayWithInsert" : insert ? "insert" : "tibial";
+    const prices = table[system][component];
+    if (!prices) return null;
+
+    const named = [];
+    if (prices.titanium && has(/titanium/i)) named.push(prices.titanium);
+    if (prices.zirconium && has(/zirconium|zirconia|oxinium|\boxzr\b/i)) named.push(prices.zirconium);
+    if (prices.hiflex && has(/hi(gh)?[\s-]*flex/i)) named.push(prices.hiflex);
+    if (prices.other && has(/cobalt|chrom|\bco[\s-]*cr\b/i)) named.push(prices.other);
+    // a line that only says polyethylene may be naming the insert, not the tray
+    if (prices.polyethylene && has(/all[\s-]*poly/i)) named.push(prices.polyethylene);
+    if (prices.metal && has(/metal|titanium|cobalt|chrom/i)) named.push(prices.metal);
+    if (prices.any) named.push(prices.any);
+
+    const words = {
+      femoral: "femoral component", tibial: "tibial component", insert: "articulating surface or insert",
+      patella: "patella", trayWithInsert: "tibial tray with insert"
+    };
+    return {
+      key: system === "revision" ? "knee_rev" : "knee",
+      label: `${system === "revision" ? "Revision knee" : "Knee implant"}, ${words[component]}`,
+      cap: Math.max(...(named.length ? named : Object.values(prices))),
+      note: named.length
+        ? ""
+        : prices.polyethylene && /poly/i.test(name) && component === "trayWithInsert"
+        ? "The line names polyethylene but not whether it is the tray or the insert, so this uses the higher ceiling for a tibial tray with insert. Ask which one it is in writing."
+        : "The bill does not name the material, so this uses the highest ceiling for this component. Ask for the material in writing.",
+      effective: table.effective,
+      validUntil: table.validUntil,
+      source: table.source
+    };
+  }
+
+  function findCap(name, kneeBill) {
     if (OTHER_SITE_RE.test(name)) return null;
     const t = tokens(name);
+    const knee = findKneeCap(name, kneeBill);
+    if (knee) return knee;
     // most specific pattern first: sum of the token lengths it requires
     const ordered = caps()
       .slice()
@@ -52,15 +115,32 @@
     for (const c of ordered) {
       for (const pat of c.match) {
         if (pat.every(p => t.includes(p))) {
-          // the knee ceilings in force are the titanium femoral ones; another
-          // material is priced differently, so ask for the material instead of
-          // holding a cobalt-chromium implant to the titanium figure
-          if (/^knee/.test(c.key) && /cobalt|chrome|chromium|co-?cr|co\s+cr|oxinium|ceramic|zirconia|polyethylene/.test(t.join(" "))) return null;
           return c;
         }
       }
     }
+    // A coronary stent with no type printed. The drug-eluting ceiling is the
+    // higher of the two, so a price above it is too high whichever type it is.
+    if (t.includes("stent") && /coronary|cardiac/i.test(name) && !/covered|graft/i.test(name)) {
+      const des = caps().find(c => c.key === "des");
+      if (des) {
+        return {
+          ...des,
+          key: "stent_untyped",
+          label: "Coronary stent, type not printed",
+          note: "The bill does not say whether this is bare metal or drug eluting, so this uses the higher ceiling. NPPA requires the type on the bill, so ask for it in writing."
+        };
+      }
+    }
     return null;
+  }
+
+  // dd/mm/yyyy, dd-mm-yy or dd.mm.yyyy, as Indian bills print it
+  function billDay(text) {
+    const m = String(text || "").match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
+    if (!m) return null;
+    const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    return `${year}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   }
 
   function isMarginCapped(name) {
@@ -225,11 +305,13 @@
   /* ---------------- audit ---------------- */
   const DAILY_RE = /(room|nursing|bed|doctor|consultation|visit|diet|attendant|monitor|oxygen|dressing|physio)/i;
 
-  function auditBill(inputLines, statedTotal, credits) {
+  function auditBill(inputLines, statedTotal, credits, billDate) {
+    const day = billDay(billDate) || new Date().toISOString().slice(0, 10);
     const all = (inputLines || []).filter(l => (Number(l.amount) || 0) !== 0 || l.name);
     const lines = all.filter(l => !l.tax);
     const tax = all.filter(l => l.tax).reduce((a, l) => a + (Number(l.amount) || 0), 0);
     const flags = [];
+    const kneeBill = lines.some(l => KNEE_RE.test(l.name));
     const sum = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0);
     const net = sum - (Number(credits) || 0) + tax;
 
@@ -296,7 +378,7 @@
     for (const l of lines) {
       if (repeatIds.has(l.id)) continue;
       if (NOT_DEVICE_RE.test(l.name)) continue;
-      const cap = findCap(l.name);
+      const cap = findCap(l.name, kneeBill);
       if (!cap) continue;
       const qty = Number(l.qty) || 1;
       const perUnit = (Number(l.amount) || 0) / qty;
@@ -304,7 +386,17 @@
       // the ceiling is exclusive of GST, so a bill that adds GST on the capped
       // price is not over the ceiling
       const capWithTax = cap.cap * (1 + gstPct / 100);
-      if (perUnit > capWithTax * 1.0001) {
+      if (perUnit > capWithTax * 1.0001 && cap.validUntil && day > cap.validUntil) {
+        flags.push({
+          level: "info",
+          code: "Ceiling expired",
+          title: `Check the current ceiling for “${l.name}”`,
+          detail: `The ceiling this app holds ran to ${cap.validUntil.split("-").reverse().join("/")} and this bill is later. Look up the current NPPA order before questioning this price.`,
+          money: 0,
+          source: cap.source,
+          ids: [l.id]
+        });
+      } else if (perUnit > capWithTax * 1.0001) {
         // the most a hospital may lawfully bill is the ceiling plus the GST it
         // may add on it, so the excess is measured from that figure, not from
         // the bare ceiling, or the letter overstates what is owed
@@ -317,7 +409,7 @@
             cap.cap
           )} (${cap.effective}), exclusive of GST. With ${gstPct}% GST the most that may be billed is ${money(
             capWithTax
-          )}, and the cap applies whatever the brand or room category. Above that figure by: ${money(excess)}.`,
+          )}, and the cap applies whatever the brand or room category. Above that figure by: ${money(excess)}.${cap.note ? " " + cap.note : ""}`,
           money: excess,
           source: cap.source,
           capKey: cap.key,
@@ -360,7 +452,7 @@
     // 5. notified device with no fixed ceiling
     for (const l of lines) {
       if (NOT_DEVICE_RE.test(l.name)) continue;
-      if (findCap(l.name) || !isMarginCapped(l.name)) continue;
+      if (findCap(l.name, kneeBill) || !isMarginCapped(l.name)) continue;
       flags.push({
         level: "info",
         code: "Invoice",
@@ -458,14 +550,17 @@ ${today}`;
 
     const capKeys = new Set(high.filter(f => f.capKey).map(f => f.capKey));
     const deviceAsked = high.some(f => f.capKey || f.code === "Invoice");
-    const deviceAsk = deviceAsked
-      ? "(b) the implant invoice and the MRP sticker with the batch number, where a device is billed;\n"
-      : "";
-    const stentPara = [...capKeys].some(k => /^(bms|des)$/.test(k))
+    const asks = ["a revised itemised bill with the above charges corrected, or explained in writing"];
+    if (deviceAsked) asks.push("the implant invoice and the MRP sticker with the batch number, where a device is billed");
+    if (high.some(f => f.code === "Package")) asks.push("a written break-up of what the package rate includes");
+    const askList = asks.map((a, i) => `(${"abc"[i]}) ${a}${i === asks.length - 1 ? "." : ";"}`).join("\n");
+    // NPPA sets these ceilings, so it is the first place to take a price above one
+    const nppa = capKeys.size ? "the National Pharmaceutical Pricing Authority (Pharma Jan Samadhan), for the device price, " : "";
+    const stentPara = [...capKeys].some(k => /^(bms|des|stent_untyped)$/.test(k))
       ? `\nUnder the Drugs (Prices Control) Order, 2013, the ceiling price for a bare metal coronary stent is ₹10,762.15 and for a drug eluting stent ₹39,186.03, exclusive of GST, and the ceiling applies whatever the brand or room category. NPPA's notification of 12 February 2018 requires hospitals that bill patients directly to comply with these ceilings and to show the stent category, brand, manufacturer and batch number separately on the bill.\n`
       : "";
     const kneePara = [...capKeys].some(k => /^knee/.test(k))
-      ? `\nNPPA's order of 13 November 2026 (S.O. 6222(E)) keeps in force, to 15 January 2027, the ceiling prices for orthopaedic knee implants notified on 16 August 2017 (S.O. 2668(E)), and those ceilings apply component by component. I ask for the component-wise break-up with the MRP sticker and batch number for each component billed.\n`
+      ? `\nNPPA's order of 13 November 2026 (S.O. 6222(E)) keeps in force, to 15 January 2027, the ceiling prices for orthopaedic knee implants first notified on 16 August 2017 (S.O. 2668(E)), and those ceilings apply component by component. I ask for the component-wise break-up with the MRP sticker and batch number for each component billed.\n`
       : "";
 
     return `To
@@ -483,10 +578,9 @@ I am writing about the itemised bill issued to us. On checking it line by line, 
 ${items}
 ${stentPara}${kneePara}
 I request:
-(a) a revised itemised bill with the above charges corrected, or explained in writing;
-${deviceAsk}(c) a written break-up of what the package rate includes, where a package was charged.
+${askList}
 
-If this is not resolved, I will place the matter before the District Registering Authority under the State's clinical establishments law (the Clinical Establishments (Registration and Regulation) Act, 2010, where the State has adopted it) and the National Consumer Helpline on 1915.
+If this is not resolved, I will place the matter before ${nppa}the District Registering Authority under the State's clinical establishments law (the Clinical Establishments (Registration and Regulation) Act, 2010, where the State has adopted it) and the National Consumer Helpline on 1915.
 
 Yours faithfully,
 ${m.patient || "[your name]"}
