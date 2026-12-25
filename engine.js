@@ -34,7 +34,7 @@
 
   // a package or a procedure is not the device itself, so a device ceiling
   // does not apply to its price
-  const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b|ptca|angioplasty|cabg|bypass|balloon|bundle)/i;
+  const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b|ptca|angioplasty|cabg|bypass|balloon|bundle|replacement)/i;
 
   const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|renal|hepatic|vascular|peripheral|aortic|carotid|iliac|airway|enteral|prostat|self[\s-]?expand|non[\s-]?vascular|hip\b|thr\b|shoulder|ankle|elbow|wrist)/i;
 
