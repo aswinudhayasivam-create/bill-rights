@@ -3,16 +3,22 @@
 How the figure on the page was produced, so it can be checked rather than believed.
 
 - Model: `Xenova/all-MiniLM-L6-v2` (sentence embeddings) through transformers.js, the same file the browser loads, run over the same prototype set in `classifier.js`.
-- Test set: 61 charge lines written from Indian hospital bill formats, each with one expected category. No line in the test set was copied from the prototype list.
+- Test set: 61 charge lines written from Indian hospital bill formats, each with one expected category. **27 of the 61 lines do appear, verbatim, in the prototype lists in `classifier.js`** (checked by normalising case and punctuation). That overlap was missed when this file was first written, and it is why the figure below is withdrawn.
 - Scoring: exact category match. One category per line, no partial credit.
 - Keyword fallback: the reader used when the model cannot be downloaded.
 
-## Result
+## Result, on the clean subset
+
+The figure that used to be here, on all 61 lines, is withdrawn. It was measuring a set that repeated the model's own examples.
+
+`docs/lines-clean.json` is the 34 lines left after removing every line that appears in the prototype lists. `docs/bench-clean.js` reproduces these numbers.
 
 | Reader | Correct | Accuracy |
 |---|---|---|
-| Model | 58 of 61 | 95.1% |
-| Keyword fallback | 52 of 61 | 85.2% |
+| Model | 31 of 34 | 91.2% |
+| Keyword fallback | 26 of 34 | 76.5% |
+
+Even this is an upper bound: some of the 34 are near-duplicates of prototype lines rather than exact repeats, and the set was written by the same person who wrote the categories.
 
 ## The three misses
 
