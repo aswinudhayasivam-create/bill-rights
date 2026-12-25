@@ -186,6 +186,16 @@
     } else {
       result = keywordClassify(name);
     }
+    // where the bill prints the answer itself ("drug eluting", "bare metal"),
+    // that wording outranks the model's reading of the same line
+    const explicit = /stent/i.test(String(name))
+      ? /eluting|drug|\bdes\b|everolimus|zotarolimus|biolimus|bioresorbable/i.test(String(name))
+        ? "coronaryStentDES"
+        : /bare|\bbms\b|metal/i.test(String(name))
+        ? "coronaryStentBMS"
+        : null
+      : null;
+    if (explicit) result = { category: explicit, confidence: Math.max(result.confidence, 0.9), source: "wording" };
     cache.set(key, result);
     return result;
   }

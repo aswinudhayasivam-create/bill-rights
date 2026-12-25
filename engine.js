@@ -460,14 +460,24 @@
       if (repeatIds.has(l.id)) continue;
       if (NOT_DEVICE_RE.test(l.name)) continue;
       const conf = Number(l.catConfidence) || 0;
-      let cap = findCap(l.name, kneeBill);
-      // a brand name ("Xience Alpine") does not say which ceiling applies, so
-      // the line classifier's reading is used only where it is confident
-      if (!cap && conf >= 0.6) {
-        if (l.cat === "coronaryStentDES") cap = findCap("drug eluting coronary stent", kneeBill);
-        else if (l.cat === "coronaryStentBMS") cap = findCap("bare metal coronary stent", kneeBill);
-      }
+      const cap = findCap(l.name, kneeBill);
+      // a brand name ("Xience Alpine") does not say which ceiling applies. The
+      // classifier can see it is a stent, but a reading is not a price: the app
+      // asks which stent it is instead of putting money on a guess.
       if (!cap) {
+        if (conf >= 0.6 && (l.cat === "coronaryStentDES" || l.cat === "coronaryStentBMS")) {
+          flags.push({
+            level: "info",
+            code: "Ceiling category",
+            title: `Which stent is “${l.name}”?`,
+            detail: `The line classifier reads this as a coronary stent (${Math.round(
+              conf * 100
+            )}% confidence), but the line does not say whether it is drug eluting or bare metal, and the two ceilings are far apart. Ask for the sticker and the brand, then the right ceiling applies.`,
+            money: 0,
+            source: "NPPA coronary stent ceilings, S.O. 1587(E) of 25 March 2026",
+            ids: [l.id]
+          });
+        }
         if (conf >= 0.6 && l.cat === "kneeComponent") {
           flags.push({
             level: "info",
