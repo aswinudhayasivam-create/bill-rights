@@ -32,9 +32,9 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js` (parsing and audit rules, no DOM), `data/prices.js` (ceiling prices), `demo-bill.js` (the synthetic sample bill), `test/engine.test.js`.
+Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js` (parsing and audit rules, no DOM), `classifier.js` (the line classifier), `data/prices.js` (ceiling prices), `demo-bill.js` (the synthetic sample bill), `test/engine.test.js`.
 
-The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. A device line is measured against the ceiling plus the GST a hospital may add, so the excess it reports is the amount actually owed. The reader library is fetched from a CDN the first time a photo is read, so that first read needs a connection; pasted text and typed lines work with no connection at all.
+The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. The one model in the app names each line: `classifier.js` embeds the line and the category examples with all-MiniLM-L6-v2 (transformers.js, in the browser) and returns a category with a confidence. A row under 60% is marked for the reader to check, and a confident reading is the only thing that can put a brand-name stent against a price ceiling. If the model cannot be downloaded, a keyword reader takes over, says so, and its confidence stays below that line. A device line is measured against the ceiling plus the GST a hospital may add, so the excess it reports is the amount actually owed. The reader library is fetched from a CDN the first time a photo is read, so that first read needs a connection; pasted text and typed lines work with no connection at all.
 
 - Knee parts are priced component by component and by material, from the fifteen rows of NPPA's table. If the bill does not name the material, the highest ceiling for that component is used and the flag says so. A "femoral component" is treated as a knee part only when the bill mentions a knee, because it could be a hip part.
 - A coronary stent with no type printed is held only to the higher, drug-eluting ceiling, and the flag asks for the type.
@@ -50,7 +50,7 @@ The audit itself is a rule engine, not a language model, so the same bill gives 
 node test/engine.test.js
 ```
 
-67 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
+75 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
 
 ## Limits
 
