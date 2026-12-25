@@ -620,12 +620,13 @@ t("the same test twice is a question with no money attached", () => {
   assert.strictEqual(repeat.money, 0);
 });
 
-t("a confident classifier reading puts a brand-name stent against the DES ceiling", () => {
+t("a confident classifier reading asks which stent it is instead of pricing a guess", () => {
   const lines = [{ id: "l1", name: "Xience Alpine stent", qty: 1, rate: 165000, amount: 165000, hasQty: true, cat: "coronaryStentDES", catConfidence: 0.82 }];
   const r = E.auditBill(lines, 165000);
-  const ceiling = r.flags.find(f => f.code === "Ceiling price");
-  assert.ok(ceiling, "the ceiling flag is raised from the classifier reading");
-  assert.strictEqual(Math.round(ceiling.money * 100) / 100, 123854.67);
+  assert.strictEqual(r.flags.filter(f => f.code === "Ceiling price").length, 0);
+  const ask = r.flags.find(f => f.code === "Ceiling category");
+  assert.ok(ask);
+  assert.strictEqual(ask.money, 0);
 });
 
 t("an unsure classifier reading never puts a ceiling on a line", () => {
