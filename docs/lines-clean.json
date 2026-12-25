@@ -1,0 +1,138 @@
+[
+[
+"Room charge - Deluxe (3 days)",
+"room"
+],
+[
+"Room Rent - Private Ward",
+"room"
+],
+[
+"ICU charges per day",
+"room"
+],
+[
+"Bed charges (Twin sharing)",
+"room"
+],
+[
+"Nursing care (3 days)",
+"nursing"
+],
+[
+"Nursing charges",
+"nursing"
+],
+[
+"Nursing service 24 hrs",
+"nursing"
+],
+[
+"Cardiologist consultation",
+"consultation"
+],
+[
+"Consultation - General Medicine",
+"consultation"
+],
+[
+"Coronary stent - Drug Eluting (DES)",
+"coronaryStentDES"
+],
+[
+"Promus Premier stent",
+"coronaryStentDES"
+],
+[
+"BMS stent - cobalt chromium",
+"coronaryStentBMS"
+],
+[
+"Coronary stent - bare metal",
+"coronaryStentBMS"
+],
+[
+"Tibial tray with insert",
+"kneeComponent"
+],
+[
+"Patellar button",
+"kneeComponent"
+],
+[
+"Attune knee system",
+"kneeComponent"
+],
+[
+"Hip stem - femoral",
+"hipImplant"
+],
+[
+"Permanent pacemaker - dual chamber",
+"otherDevice"
+],
+[
+"Intraocular lens - foldable",
+"otherDevice"
+],
+[
+"ECG - 12 lead",
+"investigation"
+],
+[
+"2D Echocardiogram",
+"investigation"
+],
+[
+"Injection - ceftriaxone 1g",
+"pharmacy"
+],
+[
+"IV fluids - NS 500ml",
+"pharmacy"
+],
+[
+"Tab Pantoprazole 40mg",
+"pharmacy"
+],
+[
+"Coronary angioplasty - PTCA",
+"procedure"
+],
+[
+"Laparoscopic cholecystectomy",
+"procedure"
+],
+[
+"Package - laparoscopic cholecystectomy (3 days)",
+"package"
+],
+[
+"Surgical package rate",
+"package"
+],
+[
+"Total knee replacement",
+"procedure"
+],
+[
+"Total Protein",
+"investigation"
+],
+[
+"Paid parking",
+"other"
+],
+[
+"return visit",
+"consultation"
+],
+[
+"Pharmacy Return",
+"pharmacy"
+],
+[
+"Room rent discount",
+"room"
+]
+]
