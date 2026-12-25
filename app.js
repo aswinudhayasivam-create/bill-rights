@@ -19,6 +19,63 @@ const nextId = () => `l${++uid}`;
 const escapeHtml = s =>
   String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+/* ---------------- line classifier ---------------- */
+const CAT_LABEL = {
+  coronaryStentDES: "stent, drug eluting",
+  coronaryStentBMS: "stent, bare metal",
+  kneeComponent: "knee implant",
+  hipImplant: "hip implant",
+  otherDevice: "device",
+  room: "room",
+  nursing: "nursing",
+  consultation: "consultation",
+  investigation: "investigation",
+  pharmacy: "pharmacy",
+  procedure: "procedure",
+  consumable: "consumable",
+  package: "package",
+  other: "other"
+};
+
+function setClassStatus(text) {
+  const el = $("#classStatus");
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text || "";
+}
+
+let classifySeq = 0;
+let classifyTimer = 0;
+
+async function classifyLines() {
+  const C = window.LineClassifier;
+  if (!C || !state.lines.length) return;
+  const seq = ++classifySeq;
+  const names = state.lines.map(l => l.name || "");
+  if (C.status().status !== "ready") setClassStatus("Loading the line model, about 20 MB, once per browser…");
+  const results = await C.classifyMany(names);
+  if (seq !== classifySeq) return;
+  state.lines.forEach((l, i) => {
+    const r = results[i];
+    if (!r) return;
+    l.cat = r.category;
+    l.catConfidence = r.confidence;
+    l.catSource = r.source;
+  });
+  const info = C.status();
+  setClassStatus(
+    info.status === "ready"
+      ? "Each line is read by a sentence-embedding model (all-MiniLM-L6-v2) in this browser. Rows under 60% are marked for you to check."
+      : "The line model could not be downloaded, so a keyword reader is naming the lines instead. Its confidence stays below 60%, so it never puts a price ceiling on a line."
+  );
+  render();
+}
+
+function queueClassify() {
+  clearTimeout(classifyTimer);
+  classifyTimer = setTimeout(classifyLines, 500);
+}
+
 /* ---------------- rendering ---------------- */
 function renderTable() {
   const body = $("#linesBody");
@@ -28,8 +85,14 @@ function renderTable() {
   state.lines.forEach((l, i) => {
     const tr = document.createElement("tr");
     if (flagged.has(l.id)) tr.className = "flagged";
+    const sure = Number(l.catConfidence) || 0;
+    const chip = l.cat
+      ? `<span class="cat${sure >= 0.6 ? "" : " unsure"}" title="Read by ${l.catSource === "model" ? "the in-browser model" : "the keyword fallback"}">${escapeHtml(
+          CAT_LABEL[l.cat] || l.cat
+        )}${l.catSource === "model" ? ` · ${Math.round(sure * 100)}%` : ""}${sure >= 0.6 ? "" : " · check"}</span>`
+      : "";
     tr.innerHTML = `
-      <td><input data-i="${i}" data-k="name" value="${escapeHtml(l.name)}" placeholder="Charge" aria-label="Charge, line ${i + 1}"></td>
+      <td class="chargeCell"><input data-i="${i}" data-k="name" value="${escapeHtml(l.name)}" placeholder="Charge" aria-label="Charge, line ${i + 1}">${chip}</td>
       <td class="num"><input data-i="${i}" data-k="qty" value="${l.qty}" inputmode="decimal" aria-label="Quantity, line ${i + 1}"></td>
       <td class="num"><input data-i="${i}" data-k="rate" value="${l.rate}" inputmode="decimal" aria-label="Rate, line ${i + 1}"></td>
       <td class="num"><input data-i="${i}" data-k="amount" value="${l.amount}" inputmode="decimal" aria-label="Amount, line ${i + 1}"></td>
@@ -124,6 +187,7 @@ function adopt(parsed) {
   state.meta = { hospital: "", patient: "", billNo: "", date: "", ...fresh, ...(state.metaTyped || {}) };
   syncMetaInputs();
   render();
+  classifyLines();
   if (narrow) {
     const v = $("#verdict");
     if (v && v.scrollIntoView) v.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -180,6 +244,7 @@ function loadSample(s) {
   state.lines = s.lines.map(([name, qty, rate, amount]) => ({ id: nextId(), name, qty, rate, amount, hasQty: true }));
   syncMetaInputs();
   render();
+  classifyLines();
   setStatus("");
 }
 
@@ -331,7 +396,7 @@ function wire() {
     if (Number.isNaN(i) || !k) return;
     const l = state.lines[i];
     if (!l) return;
-    if (k === "name") l.name = e.target.value;
+    if (k === "name") { l.name = e.target.value; queueClassify(); }
     else {
       l[k] = E.num(e.target.value);
       // a line typed by hand follows its own qty and rate; a line read off a

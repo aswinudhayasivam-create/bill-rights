@@ -80,6 +80,7 @@
       <tbody id="linesBody"></tbody>
     </table>
     <button class="link addLine" id="addLine">Add a line</button>
+    <p class="classifier" id="classStatus" hidden></p>
 
     <div class="totals">
       <label class="stated">Stated total<input id="statedTotal" inputmode="decimal" placeholder="0"></label>
@@ -118,7 +119,7 @@
 <footer>
   <div class="footCol">
     <h3>What this checks</h3>
-    <p>The lines against the stated total. Repeated charges. Lines that do not multiply out. Items billed separately inside a package rate. Charges above the NPPA ceiling price for coronary stents and for the components of knee implants, and, for a device with no fixed ceiling, a request for the invoice and the MRP sticker so the margin can be checked.</p>
+    <p>The lines against the stated total. Repeated charges. Lines that do not multiply out. Items billed separately inside a package rate. Charges above the NPPA ceiling price for coronary stents and for the components of knee implants, and, for a device with no fixed ceiling, a request for the invoice and the MRP sticker so the margin can be checked. Each line is also named by a small model that runs in this browser, and a row it is not sure about is marked for you to check.</p>
   </div>
   <div class="footCol">
     <h3>What it cannot check</h3>
@@ -128,6 +129,7 @@
 
 <script src="data/prices.js"></script>
 <script src="engine.js"></script>
+<script src="classifier.js"></script>
 <script src="demo-bill.js"></script>
 <script src="app.js"></script>
 </body>

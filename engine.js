@@ -154,7 +154,10 @@
   const TOTAL_RE = /(net\s*amount|amount\s*payable|total\s*amount|sub\s*total|gross\s*total|total\s*charges|balance\s*due|amount\s*due|remaining\s*amount|^total\b)/i;
   // bill header fields ("Admission 10 September 2026") are not charges
   const META_FIELD_RE = /^\s*(bill\b|admission|discharge|date\b|patient\b|facility|billing\s*contact|stay\b|department|deposit\s*reference|address\b|contact\b|uhid|ip\s*no)/i;
-  const CREDIT_RE = /\b(discount|concession|advance|deposit|paid|refund|return|credit\s*note|round\s*off|less|amount\s*received|received\s*in\s*cash)\b/i;
+  // a charge can begin with the word "total" ("Total knee replacement",
+  // "Total Protein") and a credit can begin with "paid" or "return"
+  // ("Paid parking", "return visit"), so the label decides, not a stray word
+  const CHARGE_WORDS_RE = /(knee|hip\b|replacement|arthro|protein|leucocyte|leukocyte|\bcount\b|\bwbc\b|\brbc\b|haemo|hemo|platelet|creatinine|\burea\b|bilirubin|cholesterol|sodium|potassium|thyroid|\bscan\b|\bmri\b|\bct\b|x-?ray|\becg\b|echo|biopsy|culture|profile|dressing|injection|therapy|physio|stent|implant|nursing|room\b|consult|\bvisit\b|procedure|surgery|charge|\bfee\b|parking)/i;
   // tax rows sit inside the total on most bills, so they are held apart from the
   // charge lines and added back once
   const TAX_RE = /^\s*(cgst|sgst|igst|cess|gst)\b/i;
@@ -164,6 +167,72 @@
   const NEG_RE = /[-\u2013](?:\u20b9|rs\.?|inr)?[\d,]+(?:\.\d{1,2})?\s*$|\(\s*(?:\u20b9|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*\)\s*$/i;
   const HEADER_RE = /\b(bill\s*(no|number)|uhid|admitted|discharged|gstin|gst\s*no|age|sex|gender|phone|tel|mob|mobile|ip\s*no|reg\s*no)\b/i;
   const NUMBER_RE = /(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?/gi;
+
+  // the words a row prints before its first number are its label
+  const labelOf = line => {
+    const at = String(line).search(NUMBER_RE);
+    return (at < 0 ? String(line) : String(line).slice(0, at)).replace(/[\s.:#\-–—(]+$/, "").trim();
+  };
+
+  // "Total", "Grand total", "Total amount", "Sub total" and "Total charges"
+  // are the bill's own totals. "Total knee replacement" and "Total Protein"
+  // are charges that happen to start with the same word.
+  function isTotalRow(line) {
+    const label = labelOf(line);
+    if (!label) return false;
+    if (CHARGE_WORDS_RE.test(label)) return false;
+    if (/\b(paid|received|refund|discount)\b/.test(norm(label))) return false;
+    if (GRAND_TOTAL_RE.test(label)) return true;
+    if (!TOTAL_RE.test(label)) return false;
+    const words = norm(label).split(" ").filter(Boolean);
+    if (words[0] === "total" && words.length > 3) return false;
+    return true;
+  }
+
+  // a credit row is labelled as one. "Paid parking" and "return visit" are
+  // charges on the bill, not money received.
+  function isCreditRow(line) {
+    const label = norm(labelOf(line));
+    if (!label) return false;
+    if (CHARGE_WORDS_RE.test(label)) return false;
+    if (/^(less|discount|concession|advance|deposit|refund|credit note|round off|amount received|received in cash)\b/.test(label)) return true;
+    if (/^(paid|paid amount|amount paid|payment received)$/.test(label)) return true;
+    if (/^(return|returned|return amount)$/.test(label)) return true;
+    return /\b(return|returned|refund|discount|concession|credit note|round off|paid|received)$/.test(label);
+  }
+
+  // Read quantity, rate and amount out of a row. The reading that balances the
+  // row wins, so a discount or GST column printed between the rate and the
+  // amount does not turn into a quantity. Where nothing balances, the old
+  // right-to-left reading is kept.
+  function readAmounts(numbers, qtyHint) {
+    const last = numbers[numbers.length - 1];
+    if (numbers.length >= 3) {
+      let best = null;
+      for (let i = 0; i < numbers.length - 1; i++) {
+        for (let j = i + 1; j < numbers.length - 1; j++) {
+          const qty = numbers[i];
+          const rate = numbers[j];
+          if (!(qty > 0 && qty <= 1000)) continue;
+          const gross = qty * rate;
+          const diff = gross - last;
+          const hasDiscount = diff > 0.004 && numbers.slice(j + 1, numbers.length - 1).some(n => Math.abs(n - diff) < 0.01);
+          const score = (Math.abs(gross - last) < 0.01 ? 3 : 0) + (hasDiscount ? 2 : 0);
+          if (score && (!best || score > best.score)) {
+            best = { qty, rate, amount: last, hasQty: true, discount: hasDiscount ? diff : 0, score };
+          }
+        }
+      }
+      if (best) return best;
+      return { qty: numbers[numbers.length - 3] || 1, rate: numbers[numbers.length - 2], amount: last, hasQty: true, discount: 0 };
+    }
+    if (numbers.length === 2) {
+      const qty = qtyHint > 1 && qtyHint <= 1000 ? qtyHint : 1;
+      return { qty, rate: numbers[0], amount: last, hasQty: qty > 1, discount: 0 };
+    }
+    const qty = qtyHint > 1 && qtyHint <= 1000 ? qtyHint : 1;
+    return { qty, rate: last / qty, amount: last, hasQty: qty > 1, discount: 0 };
+  }
 
   function parseBillText(text, seedMeta) {
     const meta = { hospital: "", patient: "", billNo: "", date: "", ...(seedMeta || {}) };
@@ -217,17 +286,17 @@
       if (/\b(tpa|approved\s*amount|sanctioned\s*amount|pharmacy\s*total|total\s*pharmacy)\b/i.test(line) && numbers.length)
         continue;
 
-      if (GRAND_TOTAL_RE.test(line) && numbers.length) {
+      if (numbers.length && GRAND_TOTAL_RE.test(labelOf(line))) {
         statedTotal = numbers[numbers.length - 1];
         continue;
       }
-      if (TOTAL_RE.test(line) && numbers.length && !CREDIT_RE.test(line)) {
+      if (numbers.length && isTotalRow(line)) {
         // a balance due is the payable figure, so it never replaces a stated total
         const bal = /(balance\s*due|amount\s*due|net\s*payable)/i.test(line);
         statedTotal = bal ? statedTotal || numbers[numbers.length - 1] : numbers[numbers.length - 1];
         continue;
       }
-      if (CREDIT_RE.test(line) && numbers.length) {
+      if (numbers.length && isCreditRow(line)) {
         const clinicalAdvance = /^\s*advance\b/i.test(line) && /(ambulance|life\s*support|care|treatment|therapy)/i.test(line);
         const roundOff = /round\s*off/i.test(line);
         if (roundOff && !NEG_RE.test(line)) continue;
@@ -255,8 +324,9 @@
         continue;
       }
 
-      // "Total Room Charges 13,500" is a section subtotal, not a charge
-      if (/^\s*total\b/i.test(line)) continue;
+      // "Total Room Charges 13,500" is a section subtotal, not a charge, while
+      // "Total knee replacement" is a charge that happens to start with total
+      if (/^\s*total\b/i.test(line) && (isTotalRow(line) || /\bcharges?\s*$/i.test(labelOf(line)))) continue;
 
       // header lines carry at most one number, charge lines carry rate and amount
       const idLike = /\d{2,}\s*\/\s*\d{2,}/.test(line);
@@ -272,22 +342,10 @@
       const medicalLike = /(charge|fee|room|nursing|stent|implant|medicine|pharmacy|investigat|test|scan|procedure|consumable|diet|consult|icu|ot\b|surg)/i.test(name);
       if (contactLike && !medicalLike) continue;
 
-      let qty = 1, rate = 0, amount = 0, hasQty = false;
-      if (numbers.length >= 3) {
-        amount = numbers[numbers.length - 1];
-        rate = numbers[numbers.length - 2];
-        qty = numbers[numbers.length - 3] || 1;
-        hasQty = true;
-        if (qty > 10000) { qty = 1; hasQty = false; }
-      } else if (numbers.length === 2) {
-        rate = numbers[0];
-        amount = numbers[1];
-        if (qtyHint > 1 && qtyHint <= 1000) { qty = qtyHint; hasQty = true; }
-      } else {
-        amount = numbers[0];
-        rate = numbers[0];
-        if (qtyHint > 1 && qtyHint <= 1000) { qty = qtyHint; rate = amount / qty; hasQty = true; }
-      }
+      const read = readAmounts(numbers, qtyHint);
+      let qty = read.qty, rate = read.rate, amount = read.amount, hasQty = read.hasQty;
+      const discount = read.discount || 0;
+      if (qty > 10000) { qty = 1; hasQty = false; }
 
       if (NEG_RE.test(line)) {
         amount = -Math.abs(amount);
@@ -295,7 +353,7 @@
       }
 
       const lineDate = (line.match(/\b(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})\b/) || [])[1] || "";
-      lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty, date: lineDate });
+      lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty, date: lineDate, ...(discount ? { discount } : {}) });
     }
 
     if (firstNamed && !meta.hospital) meta.hospital = firstNamed;
@@ -304,6 +362,13 @@
 
   /* ---------------- audit ---------------- */
   const DAILY_RE = /(room|nursing|bed|doctor|consultation|visit|diet|attendant|monitor|oxygen|dressing|physio)/i;
+  // a device or a test can legitimately appear twice on one bill, so a repeat
+  // there is a question with no money attached, not an overcharge
+  const UNIT_RE = /(stent|implant|component|prosthe|pacemaker|valve\b|balloon|catheter|\blead\b|plate\b|screw|\bnail\b|mesh|graft|filter\b|coil\b|\biol\b|lens)/i;
+  const TEST_RE = /(\bscan\b|\bmri\b|\bct\b|x-?ray|\becg\b|echo|ultrasound|sonograph|biopsy|\btest\b|profile|\bcount\b|culture|assay|histopath|haematolog|hematolog)/i;
+  const DEVICE_CATS = new Set(["coronaryStentDES", "coronaryStentBMS", "kneeComponent", "hipImplant", "otherDevice"]);
+  const isUnitLine = l => DEVICE_CATS.has(l.cat) || UNIT_RE.test(l.name || "");
+  const isTestLine = l => l.cat === "investigation" || TEST_RE.test(l.name || "");
 
   function auditBill(inputLines, statedTotal, credits, billDate) {
     const day = billDay(billDate) || new Date().toISOString().slice(0, 10);
@@ -351,6 +416,22 @@
       if (group.length < 2) continue;
       if (Number(group[0].amount || 0) <= 0) continue;
       const excess = group.slice(1).reduce((a, l) => a + Number(l.amount || 0), 0);
+      const unit = isUnitLine(group[0]);
+      const test = !unit && isTestLine(group[0]);
+      if (unit || test) {
+        flags.push({
+          level: "info",
+          code: unit ? "Repeat (device)" : "Repeat (test)",
+          title: `“${group[0].name}” appears ${group.length} times`,
+          detail: unit
+            ? `${group.length} of the same device is ordinary when the procedure needed ${group.length} of them, and a double charge when it did not. Nothing is claimed against this line: ask for the serial number, the sticker and the batch for each unit, and the operation note, before treating it as a repeat.`
+            : `The same test twice can be legitimate, for example before and after a procedure. Ask for both reports and the times they were done rather than treating this as a double charge.`,
+          money: 0,
+          source: `Lines ${group.map(l => l.id).join(", ")}`,
+          ids: group.map(l => l.id)
+        });
+        continue;
+      }
       const perDayRows = DAILY_RE.test(group[0].name) && group.every(l => (Number(l.qty) || 1) === 1);
       const daily = perDayRows;
       flags.push({
@@ -373,13 +454,35 @@
 
     // 3. ceiling prices. A line already claimed as a repeat is not claimed twice.
     const repeatIds = new Set(
-      flags.filter(f => /^Repeat/.test(f.code)).flatMap(f => (f.ids || []).slice(1))
+      flags.filter(f => /^Repeat/.test(f.code) && Number(f.money) > 0).flatMap(f => (f.ids || []).slice(1))
     );
     for (const l of lines) {
       if (repeatIds.has(l.id)) continue;
       if (NOT_DEVICE_RE.test(l.name)) continue;
-      const cap = findCap(l.name, kneeBill);
-      if (!cap) continue;
+      const conf = Number(l.catConfidence) || 0;
+      let cap = findCap(l.name, kneeBill);
+      // a brand name ("Xience Alpine") does not say which ceiling applies, so
+      // the line classifier's reading is used only where it is confident
+      if (!cap && conf >= 0.6) {
+        if (l.cat === "coronaryStentDES") cap = findCap("drug eluting coronary stent", kneeBill);
+        else if (l.cat === "coronaryStentBMS") cap = findCap("bare metal coronary stent", kneeBill);
+      }
+      if (!cap) {
+        if (conf >= 0.6 && l.cat === "kneeComponent") {
+          flags.push({
+            level: "info",
+            code: "Ceiling category",
+            title: `Which knee component is “${l.name}”?`,
+            detail: `The line classifier reads this as a knee implant component (${Math.round(
+              conf * 100
+            )}% confidence). NPPA fixes the knee ceiling component by component, so ask for the component-wise break-up, the brand and the sticker before questioning the price.`,
+            money: 0,
+            source: "NPPA knee ceilings, S.O. 6222(E) of 13 November 2026",
+            ids: [l.id]
+          });
+        }
+        continue;
+      }
       const qty = Number(l.qty) || 1;
       const perUnit = (Number(l.amount) || 0) / qty;
       const gstPct = (G.PRICE_CAPS && G.PRICE_CAPS.gstPct) || 0;
@@ -471,16 +574,17 @@
       const qty = Number(l.qty) || 1;
       const rate = Number(l.rate) || 0;
       const amount = Number(l.amount) || 0;
-      if (rate > 0 && qty > 0 && Math.abs(qty * rate - amount) > 1) {
+      const discount = Number(l.discount) || 0;
+      if (rate > 0 && qty > 0 && Math.abs(qty * rate - discount - amount) > 1) {
         flags.push({
           level: "medium",
           code: "Line maths",
           title: `“${l.name}” does not multiply out`,
-          detail: `${qty} × ${money(rate)} is ${money(qty * rate)}, but the line shows ${money(
-            amount
-          )}. Ask which number is right.`,
+          detail: `${qty} × ${money(rate)} is ${money(qty * rate)}${
+            discount ? `, less a discount of ${money(discount)},` : ""
+          } but the line shows ${money(amount)}. Ask which number is right.`,
           money: 0,
-          potential: Math.abs(amount - qty * rate),
+          potential: Math.abs(amount - (qty * rate - discount)),
           source: "Line arithmetic",
           ids: [l.id]
         });
