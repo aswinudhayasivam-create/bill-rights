@@ -568,4 +568,79 @@ Grand Total 5000`);
   assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
 });
 
+t("a charge that begins with the word total is not the bill's total", () => {
+  const p = E.parseBillText(`Total knee replacement 1 150000 150000
+Total Protein 200
+Total Leucocyte Count 150
+Grand Total 150350`);
+  assert.strictEqual(p.lines.length, 3);
+  assert.strictEqual(p.statedTotal, 150350);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("a discount column does not become a quantity", () => {
+  const p = E.parseBillText(`Room rent 3 4500 500 13000
+Grand Total 13000`);
+  assert.strictEqual(p.lines[0].qty, 3);
+  assert.strictEqual(p.lines[0].rate, 4500);
+  assert.strictEqual(p.lines[0].amount, 13000);
+  assert.strictEqual(p.lines[0].discount, 500);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("a return visit and paid parking are charges, not credits", () => {
+  const p = E.parseBillText(`return visit 1 500 500
+Paid parking 1 100 100
+Grand Total 600`);
+  assert.strictEqual(p.credits, 0);
+  assert.strictEqual(p.lines.length, 2);
+  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+});
+
+t("two of the same device is a question with no money attached", () => {
+  const r = E.auditBill(mk([
+    ["Coronary stent - Drug Eluting (DES)", 1, 38000, 38000],
+    ["Coronary stent - Drug Eluting (DES)", 1, 38000, 38000]
+  ]), 76000);
+  const repeat = r.flags.find(f => /^Repeat/.test(f.code));
+  assert.ok(repeat, "a repeat flag is still raised");
+  assert.strictEqual(repeat.code, "Repeat (device)");
+  assert.strictEqual(repeat.level, "info");
+  assert.strictEqual(repeat.money, 0);
+  assert.strictEqual(r.contestable, 0);
+});
+
+t("the same test twice is a question with no money attached", () => {
+  const r = E.auditBill(mk([
+    ["Echocardiogram", 1, 2500, 2500],
+    ["Echocardiogram", 1, 2500, 2500]
+  ]), 5000);
+  const repeat = r.flags.find(f => /^Repeat/.test(f.code));
+  assert.strictEqual(repeat.code, "Repeat (test)");
+  assert.strictEqual(repeat.money, 0);
+});
+
+t("a confident classifier reading puts a brand-name stent against the DES ceiling", () => {
+  const lines = [{ id: "l1", name: "Xience Alpine stent", qty: 1, rate: 165000, amount: 165000, hasQty: true, cat: "coronaryStentDES", catConfidence: 0.82 }];
+  const r = E.auditBill(lines, 165000);
+  const ceiling = r.flags.find(f => f.code === "Ceiling price");
+  assert.ok(ceiling, "the ceiling flag is raised from the classifier reading");
+  assert.strictEqual(Math.round(ceiling.money * 100) / 100, 123854.67);
+});
+
+t("an unsure classifier reading never puts a ceiling on a line", () => {
+  const lines = [{ id: "l1", name: "Xience Alpine stent", qty: 1, rate: 165000, amount: 165000, hasQty: true, cat: "coronaryStentDES", catConfidence: 0.41 }];
+  const r = E.auditBill(lines, 165000);
+  assert.strictEqual(r.flags.filter(f => f.code === "Ceiling price").length, 0);
+});
+
+t("a knee implant with no component named asks for the break-up instead of pricing it", () => {
+  const lines = [{ id: "l1", name: "Attune knee system", qty: 1, rate: 190000, amount: 190000, hasQty: true, cat: "kneeComponent", catConfidence: 0.78 }];
+  const r = E.auditBill(lines, 190000);
+  const ask = r.flags.find(f => f.code === "Ceiling category");
+  assert.ok(ask);
+  assert.strictEqual(ask.money, 0);
+  assert.strictEqual(r.flags.filter(f => f.code === "Ceiling price").length, 0);
+});
+
 console.log(`\n${pass} passing`);
