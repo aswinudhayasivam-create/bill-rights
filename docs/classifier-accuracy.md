@@ -28,6 +28,23 @@ Even this is an upper bound: some of the 34 are near-duplicates of prototype lin
 | Laparoscopic cholecystectomy | procedure | investigation | 0.71 | Marked as an investigation; no price rule depends on that |
 | Total knee replacement | procedure | kneeComponent | 1.00 | The app treats a line with "replacement" in it as a procedure, so no knee-component question is raised |
 
+## Suggestions for unclear lines
+
+`suggest()` in `classifier.js` compares an unclear line with a short list of known names and proposes the nearest one's type. A person confirms it. It is not part of the figures above, which were run again after it was added and did not change.
+
+`docs/stent-lines.json` holds 32 lines, none of them in the reference list word for word: newer models, misread letters, and things that are not stents.
+
+| Reader | Right | Wrong | No suggestion |
+|---|---|---|---|
+| Model | 22 | 0 | 10 |
+| Built-in list, used when the model cannot load | 15 | 0 | 17 |
+
+- The 10 with no suggestion: Xlence Alpme, Evermine 50, Driver MX2, Angioseal closure, Monocef, Tegaderm, Radifocus introducer, Omnipaque contrast, Biomedical waste, Linen charges.
+- The similarity cut-off (0.55) was set before the first run. The first run was 28 lines: 17 right, 0 wrong, 11 none.
+- A later line, "Pro Kinetic stent", was then suggested wrongly as drug eluting, because the word "stent" matched a listed name. The word is now left out of the comparison, and that line and three like it were added. So the 32 are not a clean held-out set.
+- The built-in list also had one wrong answer on the first run (Coroflex Blue Neo), fixed the same way.
+- The types in the reference list are the author's general knowledge of these products, not taken from an NPPA list. That is one more reason the sticker decides.
+
 ## Limits of this measurement
 
 - 61 lines, one domain, one label each, written by the person who wrote the categories. It is a method check, not a benchmark, and it says nothing about the photo reader's accuracy on a real bill.
@@ -39,6 +56,7 @@ Even this is an upper bound: some of the 34 are near-duplicates of prototype lin
 ```
 npm i @xenova/transformers@2.17.2
 node bench.js   # reads lines.json, prints both accuracies and every miss
+node bench-stents.js   # reads stent-lines.json, prints the suggestions
 ```
 
 ## Test set

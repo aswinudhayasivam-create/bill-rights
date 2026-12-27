@@ -20,7 +20,8 @@
   const norm = s =>
     String(s || "")
       .toLowerCase()
-      .replace(/[^a-z0-9 ]+/g, " ")
+      // letters of any script are kept, or two different Tamil lines would look the same
+      .replace(/[^\p{L}\p{M}\p{N} ]+/gu, " ")
       .replace(/\s+/g, " ")
       .trim();
 
@@ -66,9 +67,16 @@
     if (!KNEE_RE.test(name) && !kneeBill && !insert && !patella && !has(/tray/i)) return null;
 
     const system = has(/revision/i) ? "revision" : "primary";
-    let component = femoral ? "femoral" : patella ? "patella" : trayWord ? "trayWithInsert" : insert ? "insert" : "tibial";
-    const prices = table[system][component];
+    const component = femoral ? "femoral" : patella ? "patella" : trayWord ? "trayWithInsert" : insert ? "insert" : "tibial";
+    return kneeCeiling(component, system, name);
+  }
+
+  // The ceiling for one named component, by the material the line prints
+  function kneeCeiling(component, system, name) {
+    const table = G.PRICE_CAPS && G.PRICE_CAPS.knee;
+    const prices = table && table[system][component];
     if (!prices) return null;
+    const has = re => re.test(name);
 
     const named = [];
     if (prices.titanium && has(/titanium/i)) named.push(prices.titanium);
@@ -135,6 +143,132 @@
     return null;
   }
 
+  /* ---------------- what the family confirmed ---------------- */
+  // A model may suggest what an unclear line means. Nothing in this file reads
+  // that suggestion: only the wording on the bill, or an answer the family gave
+  // (line.confirmed), reaches a rule.
+  // "not sure" is not an answer
+  const given = l => (l.confirmed && l.confirmed !== "unsure" ? l.confirmed : "");
+  const STENT_ANSWERS = { coronaryStentDES: "des", coronaryStentBMS: "bms" };
+
+  function capFor(l, kneeBill) {
+    const name = l.name || "";
+    const printed = findCap(name, kneeBill);
+    const answer = given(l);
+    // where the bill prints the type, the bill's own wording stands
+    if (STENT_ANSWERS[answer] && (!printed || printed.key === "stent_untyped") && !OTHER_SITE_RE.test(name)) {
+      const cap = caps().find(c => c.key === STENT_ANSWERS[answer]);
+      if (cap)
+        return {
+          ...cap,
+          note: `The bill does not print the type. The family confirmed it as ${
+            answer === "coronaryStentDES" ? "drug eluting" : "bare metal"
+          }, so please state the type in writing.`
+        };
+    }
+    if (/^knee:/.test(answer) && !printed) {
+      const cap = kneeCeiling(answer.slice(5), /revision/i.test(name) ? "revision" : "primary", name);
+      if (cap)
+        return { ...cap, note: `The bill does not name the component. The family confirmed it, so please state it in writing. ${cap.note}`.trim() };
+    }
+    return printed;
+  }
+
+  // Lines whose own wording leaves the rule short of an answer
+  const saysStent = name => /\bstents?\b/i.test(name) && !OTHER_SITE_RE.test(name) && !/covered|graft/i.test(name);
+  const saysKneeDevice = name => KNEE_RE.test(name) && /(system|implant|prosthe|component|\bset\b)/i.test(name) && !/(brace|immobili|x-?ray)/i.test(name);
+
+  // What a person has to be asked about this line before a rule can use it:
+  // "stent" (which type), "knee" (which component), "kind" (what is it at all)
+  function unclear(l, kneeBill) {
+    const name = l.name || "";
+    if (!name.trim() || l.tax) return null;
+    if (!NOT_DEVICE_RE.test(name)) {
+      const cap = findCap(name, kneeBill);
+      if (cap && cap.key === "stent_untyped") return "stent";
+      if (cap) return null;
+      if (saysStent(name)) return "stent";
+      if (saysKneeDevice(name)) return "knee";
+    }
+    return chargeKind({ name }) === "unclear" ? "kind" : null;
+  }
+
+  /* ---------------- what a stent line has to show ---------------- */
+  // Names seen on Indian bills. They are used to recognise that a brand or a
+  // maker is printed, never to decide which ceiling applies.
+  const STENT_BRAND_RE = /\b(xience|promus|synergy|resolute|onyx|endeavor|ultimaster|orsiro|supraflex|biomime|tetriflex|tetrilimus|evermine|meres|yukon|biofreedom|biomatrix|nobori|coroflex|cre8|firehawk|abluminus|mistent|absorb|taxus|cypher|multi[\s-]?link|integrity|driver|rebel|liberte|veriflex|pro[\s-]?kinetic|omega|tsunami|kaname|combo)\b/i;
+  const STENT_MAKER_RE = /\b(abbott|boston\s*scientific|medtronic|terumo|biotronik|meril|sahajanand|smt|translumina|biosensors|b\.?\s*braun|concept\s*medical|relisys|vascular\s*concepts|opto\s*circuits|eurocor|alvimedica|micro\s*port|envision\s*scientific|cordis|kaneka|lepu)\b/i;
+  const STENT_WORDS = new Set(
+    ("coronary cardiac stent stents drug eluting coated des bms bare metal metallic bioresorbable vascular scaffold system size mm with and the for " +
+      "sirolimus everolimus zotarolimus biolimus paclitaxel cobalt chromium platinum steel polymer free artery left right anterior descending " +
+      "circumflex lad lcx rca main implant device charge charges cost price qty nos unit units hsn sac code non number batch lot type brand name " +
+      "manufacturer manufactured maker make mfr mfg mfd importer imported exp expiry date gst inr rs not mentioned available nil").split(" ")
+  );
+
+  const isCoronaryStent = (l, kneeBill) => {
+    const name = l.name || "";
+    if (NOT_DEVICE_RE.test(name) || OTHER_SITE_RE.test(name)) return false;
+    if (STENT_ANSWERS[l.confirmed]) return true;
+    if (given(l)) return false;
+    const cap = findCap(name, kneeBill);
+    if (cap && /^(des|bms|stent_untyped)$/.test(cap.key)) return true;
+    return saysStent(name) && STENT_BRAND_RE.test(name);
+  };
+
+  // Reads the four things off the line as printed and any detail rows under it
+  function stentDetails(l) {
+    const text = [l.name, l.raw, ...(l.details || [])].filter(Boolean).join(" | ");
+    const blank = "(?!\\s*(?:nil|n\\/?a|not|none)\\b)";
+    const labelled = word => new RegExp(`\\b(?:${word})\\s*[:.\\-]+\\s*${blank}[\\p{L}\\p{N}]{2,}`, "iu").test(text);
+    const type = /eluting|\bdes\b|bare\s*metal|\bbms\b|bioresorbable|\bbvs\b|drug[\s-]*coated/i.test(text);
+    const manufacturer =
+      STENT_MAKER_RE.test(text) || labelled("manufacturer(?:\\s*name)?|manufactured\\s*by|mfr|mfd\\s*by|mfg\\s*by|maker|importer|imported\\s*by|marketed\\s*by");
+    const batch = /\b(?:batch|lot|b\.\s*no|serial\s*no|s\/n)\b\s*(?:no\.?|number)?\s*[:.#\-]*\s*(?=[a-z\/-]*\d)[a-z0-9][a-z0-9\/-]+/i.test(text);
+    let brand = STENT_BRAND_RE.test(text) || labelled("brand(?:\\s*name)?|make|model");
+    let maybeBrand = "";
+    if (!brand) {
+      // a word this file does not know may well be the brand, so it is not
+      // reported as missing. The family is told which word was taken for it.
+      const rest = String(l.name || "").replace(/\([^)]*[\u0900-\u0BFF][^)]*\)/g, " ").replace(STENT_MAKER_RE, " ").match(/\p{L}[\p{L}\p{M}]{2,}/gu) || [];
+      maybeBrand = rest.find(w => !STENT_WORDS.has(w.toLowerCase())) || "";
+      brand = Boolean(maybeBrand);
+    }
+    return { type, brand, manufacturer, batch, maybeBrand };
+  }
+
+  function stentDetailFlags(lines, kneeBill) {
+    const groups = new Map();
+    for (const l of lines || []) {
+      if (l.tax || (Number(l.amount) || 0) <= 0 || !isCoronaryStent(l, kneeBill)) continue;
+      const d = stentDetails(l);
+      const missing = [
+        ["type", "type (bare metal or drug eluting)"],
+        ["brand", "brand"],
+        ["manufacturer", "manufacturer"],
+        ["batch", "batch number"]
+      ].filter(([k]) => !d[k]);
+      if (!missing.length) continue;
+      const key = `${norm(l.name)}|${missing.map(m => m[0]).join()}`;
+      if (!groups.has(key)) groups.set(key, { l, d, missing, ids: [] });
+      groups.get(key).ids.push(l.id);
+    }
+    const list = a => (a.length > 1 ? `${a.slice(0, -1).join(", ")}${a.length > 2 ? "," : ""} and ${a[a.length - 1]}` : a[0]);
+    return [...groups.values()].map(({ l, d, missing, ids }) => ({
+      level: "medium",
+      code: "Stent details",
+      title: `“${l.name}” does not show the ${list(missing.map(m => m[1]))}`,
+      detail:
+        `NPPA requires a hospital that bills the patient directly to show the stent's type, brand, manufacturer or importer and batch number separately on the bill. ` +
+        `As read here, this line does not show the ${list(missing.map(m => m[1]))}. ` +
+        (d.maybeBrand ? `“${d.maybeBrand}” was taken as the brand. ` : "") +
+        `Please issue the bill with these details and the sticker for each stent.`,
+      money: 0,
+      missing: missing.map(m => m[0]),
+      source: "NPPA notification of 12 February 2018, details a stent bill must show",
+      ids
+    }));
+  }
+
   // dd/mm/yyyy, dd-mm-yy or dd.mm.yyyy, as Indian bills print it
   function billDay(text) {
     const m = String(text || "").match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
@@ -150,8 +284,8 @@
   }
 
   /* ---------------- parsing ---------------- */
-  const GRAND_TOTAL_RE = /(grand\s*total|net\s*amount\s*payable|total\s*bill\s*amount|final\s*bill\s*amount|bill\s*total)/i;
-  const TOTAL_RE = /(net\s*amount|amount\s*payable|total\s*amount|sub\s*total|gross\s*total|total\s*charges|balance\s*due|amount\s*due|remaining\s*amount|^total\b)/i;
+  const GRAND_TOTAL_RE = /(grand\s*total|total\s*hospital\s*(?:bill|charges?|amount)|net\s*amount\s*payable|total\s*bill\s*amount|final\s*bill\s*amount|bill\s*total)/i;
+  const TOTAL_RE = /(net\s*amount|net\s*payable|net\s*total|balance\s*payable|balance\s*amount|gross\s*amount|gross\s*bill|amount\s*payable|total\s*amount|sub\s*total|gross\s*total|total\s*charges|balance\s*due|amount\s*due|remaining\s*amount|^total\b)/i;
   // bill header fields ("Admission 10 September 2026") are not charges
   const META_FIELD_RE = /^\s*(bill\b|admission|discharge|date\b|patient\b|facility|billing\s*contact|stay\b|department|deposit\s*reference|address\b|contact\b|uhid|ip\s*no)/i;
   // a charge can begin with the word "total" ("Total knee replacement",
@@ -168,6 +302,11 @@
   const HEADER_RE = /\b(bill\s*(no|number)|uhid|admitted|discharged|gstin|gst\s*no|age|sex|gender|phone|tel|mob|mobile|ip\s*no|reg\s*no)\b/i;
   const NUMBER_RE = /(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?/gi;
 
+  // "500mg", "1 g", "0.9%", "5000 IU": what tells two strengths of one drug apart
+  const STRENGTH_RE = /\b\d+(?:\.\d+)?\s*(?:mcg|mg|gms?|g|kg|ml|ltr|iu|mm|cm|meq|%)(?:\s*\/\s*\d*(?:\.\d+)?\s*(?:mg|ml|g))?(?![a-z0-9])/gi;
+  const BATCH_TOKEN_RE = /\b(?:(?:batch|lot)\s*(?:no\.?|number)?|serial\s*(?:no\.?|number)|s\/n|b\.\s*no\.?)\s*[:.#-]*\s*(?=[a-z\/-]*\d)[a-z0-9][a-z0-9\/-]*/gi;
+  const DETAIL_ROW_RE = /^\s*[-\u2022*]?\s*(?:(?:brand(?:\s*name)?|make|model|type|category|stent\s*type|manufacturer(?:\s*name)?|manufactured\s*by|mfr|mfg|mfd|maker|importer|imported\s*by|marketed\s*by|batch|lot|expiry|exp)\s*(?:no\.?|number|by|date)?\s*:|(?:batch|lot|serial)\s*(?:no\.?|number)\b)/i;
+
   // the words a row prints before its first number are its label
   const labelOf = line => {
     const at = String(line).search(NUMBER_RE);
@@ -181,12 +320,62 @@
     const label = labelOf(line);
     if (!label) return false;
     if (CHARGE_WORDS_RE.test(label)) return false;
+    // "Total" followed by a word the glossary does not know is not the bill's total
+    if (/[\u0900-\u0BFF]/.test(label) && !GRAND_TOTAL_RE.test(label)) return false;
     if (/\b(paid|received|refund|discount)\b/.test(norm(label))) return false;
     if (GRAND_TOTAL_RE.test(label)) return true;
     if (!TOTAL_RE.test(label)) return false;
     const words = norm(label).split(" ").filter(Boolean);
     if (words[0] === "total" && words.length > 3) return false;
     return true;
+  }
+
+  // "Total Room Charges", "Pharmacy Total" and "Sub total - Investigations" are
+  // the total of one section. Every word besides "total" has to be the name of a
+  // section, so "Total knee replacement" and "Total Protein" stay charges.
+  const SECTION_WORD_RE = /^(rooms?|rent|ward|bed|icu|iccu|nicu|stay|accommodation|nursing|pharmacy|medicines?|medications?|medical|drugs?|consumables?|disposables?|investigations?|lab|laboratory|pathology|radiology|imaging|diagnostics?|tests?|procedures?|surgery|surgical|surgeons?|operation|theatre|theater|ot|cath|anaesthesia|anesthesia|anaesthetist|doctors?|doctor s|consultants?|consultations?|visits?|professional|implants?|devices?|equipment|materials?|diet|food|ambulance|physiotherapy|blood|bank|oxygen|monitoring|emergency|miscellaneous|misc|others?|services?|package)$/;
+  const SECTION_FILL_RE = /^(total|sub|subtotal|charges?|fees?|bill|amount|cost|section|for|of|and|the|care|s)$/;
+  const CLINICAL_TOTAL_RE = /(knee|\bhip\b|replacement|arthro|protein|leu[ck]ocyte|\bcount\b|bilirubin|cholesterol|thyro|ectomy|plasty|scopy|\biron\b|\bige\b|parenteral)/i;
+
+  // which charge lines belong to a section
+  const SECTION_TOPICS = [
+    [/room|rent|ward|\bbed|icu|stay|accommodation/i, n => /room|\brent\b|\bward\b|\bbeds?\b|\bicu\b/i.test(n)],
+    [/nursing/i, n => /nursing/i.test(n)],
+    [/pharmacy|medic(?:ine|ation|al)|drug|consumable|disposable/i, n => /pharmacy|medicine/i.test(n) || chargeKind({ name: n }) === "dose"],
+    [/investigat|\blab|patholog|radiolog|imaging|diagnos|\btest/i, n => /investigat|\blab\b/i.test(n) || chargeKind({ name: n }) === "test"],
+    [/consult|doctor|visit|professional/i, n => /consult|doctor|visit|surgeon|\bfee/i.test(n)],
+    [/implant|device/i, n => chargeKind({ name: n }) === "device"],
+    [/surg|operation|theat|\bot\b|procedure|\bcath\b|ana?esth/i, n => /surg|operation|theat|\bot\b|procedure|\bcath\b|ana?esth|plasty|ectomy|scopy|replacement/i.test(n)]
+  ];
+
+  function isSectionTotal(line) {
+    const label = norm(labelOf(line));
+    if (!/\b(sub ?)?total\b/.test(label) || CLINICAL_TOTAL_RE.test(label)) return false;
+    if (/\b(paid|received|refund|discount)\b/.test(label) || GRAND_TOTAL_RE.test(labelOf(line))) return false;
+    const words = label.split(" ");
+    const named = words.filter(w => !SECTION_FILL_RE.test(w));
+    if (named.length && named.every(w => SECTION_WORD_RE.test(w))) return true;
+    return words[0] === "total" && named.length > 0 && /^charges?$/.test(words[words.length - 1]);
+  }
+
+  // Money paid by the patient, an insurer or a scheme settles the bill. It is
+  // never a charge. An insurer's desk or processing fee is a charge.
+  const PAYER_RE = /\b(insurance|insurers?|tpa|mediclaim|cashless|pm ?jay|ayushman|cghs|echs|esic?|cmchis|aarogyasri|scheme|corporate)\b/;
+  const METHOD_RE = /\b(card|cash|upi|cheque|neft|rtgs|imps|online|gpay|google pay|phonepe|paytm|net ?banking|bank transfer|patient|attendant|relative|family|self)\b/;
+  const PAID_RE = /\b(paid|payments?|received|settled|settlement|remitted|collected|reimbursed)\b/;
+  const FEE_RE = /\b(fees?|charges?|form|processing|desk)\b/;
+  const PATIENT_SHARE_RE = /\b(co ?pay(ment)?|patient share|patient portion|patient payable|payable by (the )?patient)\b/;
+
+  function isPaymentRow(line) {
+    const label = norm(labelOf(line));
+    if (!label || /\b(parking|visit)\b/.test(label) || PATIENT_SHARE_RE.test(label)) return false;
+    const starts = /^(less |amount |total |cash |card )?(paid|payments?|received)\b/.test(label);
+    if (FEE_RE.test(label) && !starts) return false;
+    if (PAID_RE.test(label) && (PAYER_RE.test(label) || METHOD_RE.test(label))) return true;
+    if (/^((advance|part|final|interim) )?payments?$/.test(label)) return true;
+    if (!PAYER_RE.test(label) || /\b(approved|sanctioned|pre ?auth|eligible|limit|sum insured|policy)\b/.test(label)) return false;
+    // "Insurance 4,000", "Insurance amount", "Covered by insurance", "TPA share"
+    return /\b(amount|share|portion|contribution|cover(ed|age)?|claim|payable)\b/.test(label) || label.split(" ").every(w => PAYER_RE.test(w) || w === "company");
   }
 
   // a credit row is labelled as one. "Paid parking" and "return visit" are
@@ -218,8 +407,10 @@
           const diff = gross - last;
           const hasDiscount = diff > 0.004 && numbers.slice(j + 1, numbers.length - 1).some(n => Math.abs(n - diff) < 0.01);
           const score = (Math.abs(gross - last) < 0.01 ? 3 : 0) + (hasDiscount ? 2 : 0);
-          if (score && (!best || score > best.score)) {
-            best = { qty, rate, amount: last, hasQty: true, discount: hasDiscount ? diff : 0, score };
+          // of two readings that balance, the one nearer the amount wins, so a
+          // number inside the name ("Dolo 650", "3 days") stays in the name
+          if (score && (!best || score > best.score || (score === best.score && score === 3 && i > best.at))) {
+            best = { qty, rate, amount: last, hasQty: true, discount: hasDiscount ? diff : 0, score, at: i };
           }
         }
       }
@@ -237,14 +428,22 @@
   function parseBillText(text, seedMeta) {
     const meta = { hospital: "", patient: "", billNo: "", date: "", ...(seedMeta || {}) };
     const lines = [];
+    // rows that are not charges: section totals and money already paid
+    const sections = [];
+    const payments = [];
+    let sectionStart = 0;
     let statedTotal = 0;
     let credits = 0;
     let firstNamed = "";
     let id = 0;
 
     for (const raw of String(text || "").split(/\r?\n/)) {
-      const line = raw.replace(/\s+/g, " ").trim();
-      if (!line) continue;
+      const printed = raw.replace(/\s+/g, " ").trim();
+      if (!printed) continue;
+      // a Tamil or Hindi row is read through the glossary, so the rules below see
+      // the same words they see on an English bill
+      const heard = G.BillLang ? G.BillLang.toEnglish(printed) : { text: printed, changed: false };
+      const line = heard.text;
       if (PAGE_RE.test(line)) continue;
 
       // header facts, wherever they appear
@@ -252,7 +451,7 @@
       if (billNo) meta.billNo = billNo[1];
       const date = line.match(/(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/);
       if (date && !meta.date) meta.date = date[1];
-      const patient = line.match(/patient\s*(?:name)?\s*[:\-]\s*([A-Za-z .]{3,40})/i);
+      const patient = line.match(/patient\s*(?:name)?\s*[:\-]\s*([\p{L}\p{M} .]{3,40})/iu);
       if (patient) meta.patient = patient[1].replace(/\s+(ip|uhid|age|sex|gender)\b.*$/i, "").trim();
 
       // a quantity printed as "(2 nos)" or "x2" is a quantity, not a rate
@@ -262,13 +461,25 @@
         line.match(/[\u00d7x]\s*(\d{1,3})\b/i);
       const qtyHint = qtyMatch ? Number(qtyMatch[1]) : 0;
 
+      // a strength, a size or a test code is part of the name, not an amount. It is
+      // held aside while the numbers are read and put back into the name after.
+      const kept = [];
+      const hold = m => (kept.push(m.trim()), ` ${String.fromCharCode(0xe000 + kept.length - 1)} `);
+      const restore = s => s.replace(/[\ue000-\uf8ff]/g, c => kept[c.charCodeAt(0) - 0xe000]);
+      const serialAt = line.match(/^\s*(\d{1,3})(?:\s*[.)]\s+|\s+(?=\p{L}))/u);
+
       // numbers, after dropping a leading serial number and any dosage tokens
       const body = line
         .replace(/^\s*\d{1,3}\s*[.)]\s+/, " ")
-        .replace(/^\s*\d{1,3}\s+(?=[A-Za-z])/, " ")
-        .replace(/\b\d+(?:\.\d+)?\s*[x\u00d7]\s*\d+(?:\.\d+)?\b/gi, " ")
-        .replace(/\b[A-Za-z]{1,3}\d{1,3}\b/g, " ")
-        .replace(/\b\d{1,3}[A-Za-z]{1,2}\b/g, " ")
+        .replace(/^\s*\d{1,3}\s+(?=\p{L})/u, " ")
+        .replace(BATCH_TOKEN_RE, " ")
+        .replace(/\bexp(?:iry)?\.?\s*(?:date)?\s*[:.-]*\s*\d{1,2}[\/-]\d{2,4}\b/gi, " ")
+        .replace(/\(\s*\d{1,3}\s*(?:nos?|no\.?|units?|pcs?)\s*\)/gi, " ")
+        .replace(/\b\d{1,3}\s*(?:nos?|pcs?)\b/gi, " ")
+        .replace(STRENGTH_RE, hold)
+        .replace(/\b\d+(?:\.\d+)?\s*[x\u00d7]\s*\d+(?:\.\d+)?\b/gi, hold)
+        .replace(/\b(?!rs|inr)[A-Za-z]{1,3}\d{1,3}\b/gi, hold)
+        .replace(/\b\d{1,3}[A-Za-z]{1,2}\b/g, hold)
         .replace(/\b(?:hsn|sac)(?:\s*code)?\s*[:#-]?\s*\d{4,8}\b/gi, " ")
         .replace(/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/g, " ")
         .replace(/\b\d{1,2}[\s\/.-](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\/.,-]*\d{2,4}\b/gi, " ")
@@ -278,13 +489,43 @@
         .replace(/[\u00d7x]\s*\d{1,3}\b/gi, " ")
         .replace(/\b\d{8}\b/g, " ")
         .replace(/\b\d+(?:\.\d+)?\s*(?:mg|ml|mcg|gm|g|mm|cm|iu|%)\b/gi, " ");
-      const numbers = (body.match(NUMBER_RE) || []).map(num).filter(n => Number.isFinite(n));
+      const found = [...body.matchAll(NUMBER_RE)].filter(m => Number.isFinite(num(m[0])));
+      const numbers = found.map(m => num(m[0]));
 
-      if (!firstNamed && !numbers.length && line.length > 3 && !HEADER_RE.test(line)) firstNamed = line;
-
-      // a payer's approved figure or a section total is a summary row, not a charge
-      if (/\b(tpa|approved\s*amount|sanctioned\s*amount|pharmacy\s*total|total\s*pharmacy)\b/i.test(line) && numbers.length)
+      // "Brand: ...", "Batch No: ..." printed under a device belongs to the line
+      // above it. A batch number is never an amount.
+      if (DETAIL_ROW_RE.test(line) && !/\d,\d{2,3}|\.\d{2}\s*$/.test(line)) {
+        const above = lines[lines.length - 1];
+        if (above) (above.details = above.details || []).push(line);
         continue;
+      }
+
+      if (!firstNamed && !numbers.length && line.length > 3 && !HEADER_RE.test(line)) firstNamed = G.BillLang ? G.BillLang.mendTamil(printed).replace(/[\u200B-\u200D\uFEFF]/g, "") : printed;
+
+      // money already paid, by anyone, settles the bill. It is not a charge.
+      if (numbers.length && isPaymentRow(line)) {
+        const amount = Math.abs(numbers[numbers.length - 1]);
+        payments.push({ name: labelOf(line), amount });
+        credits += amount;
+        continue;
+      }
+      // a payer's approved figure is a note about cover, not a charge
+      if (/\b(tpa|approved\s*amount|sanctioned\s*amount)\b/i.test(line) && numbers.length && !FEE_RE.test(norm(labelOf(line)))) continue;
+      // the patient's share is what is left to pay, so it is not a charge either
+      if (numbers.length && PATIENT_SHARE_RE.test(norm(labelOf(line)))) {
+        if (/payable/i.test(line)) statedTotal = statedTotal || numbers[numbers.length - 1];
+        continue;
+      }
+      // the total of one section, never a charge
+      if (numbers.length && isSectionTotal(line)) {
+        const amount = numbers[numbers.length - 1];
+        // do the lines just above it add up to it?
+        let run = 0;
+        const matched = lines.slice(sectionStart).reverse().some(l => Math.abs((run += Number(l.amount) || 0) - amount) < 1);
+        sections.push({ name: labelOf(line), amount, matched, alone: lines.length === sectionStart });
+        sectionStart = lines.length;
+        continue;
+      }
 
       if (numbers.length && GRAND_TOTAL_RE.test(labelOf(line))) {
         statedTotal = numbers[numbers.length - 1];
@@ -324,25 +565,32 @@
         continue;
       }
 
-      // "Total Room Charges 13,500" is a section subtotal, not a charge, while
-      // "Total knee replacement" is a charge that happens to start with total
-      if (/^\s*total\b/i.test(line) && (isTotalRow(line) || /\bcharges?\s*$/i.test(labelOf(line)))) continue;
-
       // header lines carry at most one number, charge lines carry rate and amount
       const idLike = /\d{2,}\s*\/\s*\d{2,}/.test(line);
       if (HEADER_RE.test(line) && (numbers.length < 2 || idLike)) continue;
       if (!numbers.length) continue;
 
-      const firstNumAt = body.search(NUMBER_RE);
-      let name = body.slice(0, firstNumAt).replace(/[\s.:\-–—(]+$/, "").trim();
+      const read = readAmounts(numbers, qtyHint);
+      const nameEnd = found[read.score === 3 ? read.at : 0].index;
+      const tidy = s => restore(s).replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").replace(/[\s.:\-–—(]+$/, "").trim();
+      let name = tidy(body.slice(0, nameEnd));
       if (name.length < 3) name = line;
+      // a strength printed after the quantity still tells two medicines apart
+      for (const c of body.slice(nameEnd).match(/[\ue000-\uf8ff]/g) || []) {
+        const token = restore(c);
+        if (new RegExp(STRENGTH_RE.source, "i").test(token)) name += ` ${token}`;
+      }
+      // the hospital has to recognise its own line, so the printed words stay
+      if (heard.changed) {
+        const own = labelOf(G.BillLang.mendTamil(G.BillLang.digits(printed)).replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/^\s*\d{1,3}\s*[.)]?\s+(?=\p{L})/u, ""));
+        if (own && own !== name) name = `${name} (${own})`;
+      }
 
       // an address, phone or GST line read as a charge is noise, not a charge
       const contactLike = /\bgstin\b|\b[a-z]{5}\d{4}[a-z]\b|\b\d{7,}\b|\bph\b\s*[:.-]?\s*\d|\btel\b\s*[:.-]?\s*\d|\bmob(?:ile)?\b\s*[:.-]?\s*\d/i.test(line);
       const medicalLike = /(charge|fee|room|nursing|stent|implant|medicine|pharmacy|investigat|test|scan|procedure|consumable|diet|consult|icu|ot\b|surg)/i.test(name);
       if (contactLike && !medicalLike) continue;
 
-      const read = readAmounts(numbers, qtyHint);
       let qty = read.qty, rate = read.rate, amount = read.amount, hasQty = read.hasQty;
       const discount = read.discount || 0;
       if (qty > 10000) { qty = 1; hasQty = false; }
@@ -353,11 +601,20 @@
       }
 
       const lineDate = (line.match(/\b(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})\b/) || [])[1] || "";
-      lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty, date: lineDate, ...(discount ? { discount } : {}) });
+      lines.push({ id: `l${++id}`, name, qty, rate, amount, hasQty, date: lineDate, raw: line, ...(serialAt ? { serial: Number(serialAt[1]) } : {}), ...(discount ? { discount } : {}) });
+
     }
 
     if (firstNamed && !meta.hospital) meta.hospital = firstNamed;
-    return { lines, statedTotal, credits, meta };
+    // `bare` marks a section the hospital has not itemised: no line on the bill
+    // belongs to it
+    for (const s of sections) {
+      const topic = SECTION_TOPICS.find(([re]) => re.test(s.name));
+      s.bare = !s.matched && (topic ? !lines.some(l => !l.tax && topic[1](l.name)) : s.alone);
+      delete s.matched;
+      delete s.alone;
+    }
+    return { lines, statedTotal, credits, meta, sections, payments };
   }
 
   /* ---------------- audit ---------------- */
@@ -366,11 +623,55 @@
   // there is a question with no money attached, not an overcharge
   const UNIT_RE = /(stent|implant|component|prosthe|pacemaker|valve\b|balloon|catheter|\blead\b|plate\b|screw|\bnail\b|mesh|graft|filter\b|coil\b|\biol\b|lens)/i;
   const TEST_RE = /(\bscan\b|\bmri\b|\bct\b|x-?ray|\becg\b|echo|ultrasound|sonograph|biopsy|\btest\b|profile|\bcount\b|culture|assay|histopath|haematolog|hematolog)/i;
-  const DEVICE_CATS = new Set(["coronaryStentDES", "coronaryStentBMS", "kneeComponent", "hipImplant", "otherDevice"]);
-  const isUnitLine = l => DEVICE_CATS.has(l.cat) || UNIT_RE.test(l.name || "");
-  const isTestLine = l => l.cat === "investigation" || TEST_RE.test(l.name || "");
+  // a medicine or a consumable is billed dose by dose and piece by piece, so the
+  // same line again is another dose, not the same charge printed twice
+  const CONSUMABLE_RE = /(syringe|needle|glove|gauze|bandage|plaster\b|cotton|cannula|venflon|stop\s?cock|\b(?:3|three)[\s-]?way|(?:iv|infusion|drip|transfusion|extension|dressing)\s*(?:set|line|kit|pad|material)|suture|vicryl|prolene|ethilon|\bmask\b|gown|drape|under\s?pad|diaper|uro\s?bag|urine\s*bag|ryles|electrode|lancet|tegaderm|micropore|betadine|swab|\bppe\b|foley|suction\s*catheter|iv\s*catheter|(?:hme|bacterial)\s*filter|disposable|consumable|\bprbc\b|packed\s*(?:red\s*)?cell|\bffp\b|plasma)/i;
+  const DRUG_RE = /(\binj(?:ection)?s?\b|\btab(?:let)?s?\b|\bcap(?:sule)?s?\b|\bsyp\b|syrup|suspension|\bvials?\b|\bamp(?:oule)?s?\b|\binfusion\b(?!\s*pump)|\bdrops\b|ointment|\bcream\b|\bgel\b|lotion|inhaler|respule|\bneb\b|sachet|suppositor|\biv\s*fluids?\b|\bns\b|\brl\b|\bdns\b|ringer|saline|dextrose|insulin|heparin|albumin|adrenaline|atropine|\bcef[a-z]+|\b[a-z]+(?:cillin|mycin|micin|floxacin|nidazole|conazole|prazole|penem|setron)\b|paracetamol|tramadol|diclofenac|furosemide)/i;
+  const SERVICE_RE = /(charge|\bfees?\b|\brent\b|nursing|\broom|\bbeds?\b|\bward\b|\bicu\b|consult|\bvisit|doctor|surgeon|surgery|surgical|procedure|theatre|\bot\b|anaesth|anesth|ambulance|\bdiet|\bfood\b|service|package|pharmacy|medicines?\b|investigation|physio|therapy|dialysis|monitor|oxygen|dressing|attendant|registration|miscellaneous|operation|plasty|ectomy|scopy|delivery|transfusion|laundry|housekeeping|waste|\bcath\b|equipment|ventilator|parking|pump|certificate)/i;
+  // words that make a medicine or a consumable line a service or a lump sum
+  const LUMP_RE = /(charge|\bfees?\b|administration|pharmacy|\bpump\b)/i;
 
-  function auditBill(inputLines, statedTotal, credits, billDate) {
+  const CONFIRMED_KIND = {
+    coronaryStentDES: "device", coronaryStentBMS: "device", device: "device",
+    dose: "dose", test: "test", service: "service"
+  };
+
+  // What a repeat of this line can mean. The model's reading is not used here:
+  // only the wording, or what the family confirmed.
+  function chargeKind(l) {
+    const name = l.name || "";
+    const told = CONFIRMED_KIND[l.confirmed] || (/^knee:/.test(l.confirmed || "") ? "device" : "");
+    if (told) return told;
+    const strong = new RegExp(STRENGTH_RE.source.replace("|mm|cm", ""), "i").test(name);
+    if (CONSUMABLE_RE.test(name)) return LUMP_RE.test(name) ? (/pharmacy/i.test(name) ? "service" : "unclear") : "dose";
+    if (UNIT_RE.test(name)) return "device";
+    if (DRUG_RE.test(name)) return LUMP_RE.test(name) && !strong ? "unclear" : "dose";
+    if (TEST_RE.test(name)) return "test";
+    if (strong && !/(charge|\bfees?\b)/i.test(name)) return "dose";
+    return SERVICE_RE.test(name) ? "service" : "unclear";
+  }
+
+  // The one mark on paper that tells a re-printed medicine row from a second
+  // dose is the row number. It counts only when the bill really numbers its rows:
+  // three or more different numbers, never going back. A quantity printed first,
+  // or numbering that restarts on every page or day, proves nothing.
+  function numbersItsRows(lines) {
+    const seen = lines.map(l => Number(l.serial) || 0).filter(Boolean);
+    return new Set(seen).size >= 3 && seen.every((n, i) => !i || n >= seen[i - 1]);
+  }
+
+  // "500 mg" and "500mg", "1 gm" and "1g" are the same strength
+  const sameName = s =>
+    norm(
+      String(s || "")
+        .toLowerCase()
+        .replace(/(\d)\.(\d)/g, "$1p$2")
+        .replace(/(\d)\s*gms?\b/g, "$1g")
+        .replace(/(\d)\s+(mcg|mg|g|ml|iu|mm|cm|%)(?![a-z])/g, "$1$2")
+    );
+
+  function auditBill(inputLines, statedTotal, credits, billDate, summary) {
+    const sections = (summary && summary.sections) || [];
     const day = billDay(billDate) || new Date().toISOString().slice(0, 10);
     const all = (inputLines || []).filter(l => (Number(l.amount) || 0) !== 0 || l.name);
     const lines = all.filter(l => !l.tax);
@@ -380,44 +681,100 @@
     const sum = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0);
     const net = sum - (Number(credits) || 0) + tax;
 
+    // Sections printed only as a total. They are never charges, but they are part
+    // of what the stated total adds up, so they are not "a lump sum with no line".
+    const bare = sections.filter(s => s.bare);
+    const bareSum = bare.reduce((a, s) => a + (Number(s.amount) || 0), 0);
+    const owed = Number(credits) || 0;
+    const agrees = total => Math.abs(statedTotal - total) < 1;
+
     // 1. lines against the stated total. A bill may state the gross total or the
     // balance left after an advance, so either one counts as a match.
-    if (statedTotal > 0) {
-      const gross = sum + tax;
-      const matchesGross = Math.abs(statedTotal - gross) < 1;
-      const matchesNet = Math.abs(statedTotal - net) < 1;
-      if (!matchesGross && !matchesNet) {
-        // compare with whichever figure the bill is closer to
-        const base = Math.abs(statedTotal - gross) <= Math.abs(statedTotal - net) ? gross : net;
-        const diff = statedTotal - base;
-        flags.push({
-          level: "high",
-          code: "Arithmetic",
-          title: "The lines do not add up to the stated total",
-          detail:
-            `The itemised lines add up to ${money(base)}, but the bill states ${money(statedTotal)}. ` +
-            (diff > 0
-              ? `${money(diff)} is charged with no line to explain it.`
-              : `The total is ${money(Math.abs(diff))} lower than the lines, so check what was removed.`),
-          money: diff > 0 ? diff : 0,
-          source: "Arithmetic check on the bill's own numbers"
-        });
-      }
+    const fromLines = [sum + tax, net];
+    const withSections = bareSum ? fromLines.map(n => n + bareSum) : [];
+    const linesExplain = statedTotal > 0 && fromLines.some(agrees);
+    if (statedTotal > 0 && (lines.length || bareSum) && ![...fromLines, ...withSections].some(agrees)) {
+      // compare with whichever figure the bill is closest to
+      const options = lines.length ? [...fromLines, ...withSections] : withSections;
+      const base = options.reduce((a, n) => (Math.abs(statedTotal - n) < Math.abs(statedTotal - a) ? n : a));
+      const diff = statedTotal - base;
+      const what = !lines.length ? "section totals" : withSections.includes(base) && !fromLines.includes(base) ? "itemised lines and section totals" : "itemised lines";
+      flags.push({
+        level: "high",
+        code: "Arithmetic",
+        title: lines.length ? "The lines do not add up to the stated total" : "The section totals do not add up to the stated total",
+        detail:
+          `The ${what} add up to ${money(base)}, but the bill states ${money(statedTotal)}. ` +
+          (diff > 0
+            ? `${money(diff)} is charged with no line to explain it.`
+            : `The total is ${money(Math.abs(diff))} lower than the lines, so check what was removed.`),
+        money: diff > 0 ? diff : 0,
+        source: "Arithmetic check on the bill's own numbers"
+      });
+    }
+    if ((bare.length && !linesExplain) || (!lines.length && statedTotal > 0)) {
+      flags.push({
+        level: "info",
+        code: "Summary bill",
+        title: lines.length ? "Part of this bill is not itemised" : "This is a summary, not an itemised bill",
+        detail:
+          (bare.length
+            ? `${bare.map(s => `${s.name} (${money(s.amount)})`).join(", ")} ${bare.length > 1 ? "are" : "is"} printed only as a total. `
+            : `Only the total of ${money(statedTotal)} is printed. `) +
+          "A section total is not a charge that can be checked. Ask for the itemised bill, with every room day, medicine, test and device on its own line with its quantity and rate.",
+        money: 0,
+        source: "Summary rows on the bill, which are not counted as charges",
+        ids: []
+      });
     }
 
     // 2. repeated charges
     const groups = new Map();
     for (const l of lines) {
-      const key = `${norm(l.name)}|${Math.round(Number(l.amount) || 0)}|${l.date || ""}`;
+      const key = `${sameName(l.name)}|${Math.round((Number(l.amount) || 0) * 100)}|${l.date || ""}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(l);
     }
+    const numbered = numbersItsRows(lines);
     for (const [, group] of groups) {
       if (group.length < 2) continue;
       if (Number(group[0].amount || 0) <= 0) continue;
+      const kind = chargeKind(group[0]);
+      if (kind === "dose") {
+        // each line is its own dose, unless the same numbered row is on the bill twice
+        const rows = new Map();
+        for (const l of numbered ? group.filter(x => x.serial) : []) rows.set(l.serial, [...(rows.get(l.serial) || []), l]);
+        for (const [serial, copies] of rows) {
+          if (copies.length < 2) continue;
+          const over = copies.slice(1).reduce((a, l) => a + Number(l.amount || 0), 0);
+          flags.push({
+            level: "high",
+            code: "Repeat",
+            title: `Row ${serial}, “${copies[0].name}”, is printed ${copies.length} times`,
+            detail: `Separate doses carry separate row numbers. Row ${serial} appears ${copies.length} times with the same number, name, strength and amount, so the same row has been printed again. Ask for ${money(over)} to be removed.`,
+            money: over,
+            potential: 0,
+            source: `Lines ${copies.map(l => l.id).join(", ")}`,
+            ids: copies.map(l => l.id)
+          });
+        }
+        continue;
+      }
+      if (kind === "unclear") {
+        flags.push({
+          level: "info",
+          code: "Repeat (unclear)",
+          title: `“${group[0].name}” appears ${group.length} times`,
+          detail: "The line does not say what it is. If it is a medicine or a consumable, each line can be a separate dose or piece. Nothing is claimed against it: ask what it is and for the record of each issue.",
+          money: 0,
+          source: `Lines ${group.map(l => l.id).join(", ")}`,
+          ids: group.map(l => l.id)
+        });
+        continue;
+      }
       const excess = group.slice(1).reduce((a, l) => a + Number(l.amount || 0), 0);
-      const unit = isUnitLine(group[0]);
-      const test = !unit && isTestLine(group[0]);
+      const unit = kind === "device";
+      const test = kind === "test";
       if (unit || test) {
         flags.push({
           level: "info",
@@ -459,33 +816,30 @@
     for (const l of lines) {
       if (repeatIds.has(l.id)) continue;
       if (NOT_DEVICE_RE.test(l.name)) continue;
-      const conf = Number(l.catConfidence) || 0;
-      const cap = findCap(l.name, kneeBill);
-      // a brand name ("Xience Alpine") does not say which ceiling applies. The
-      // classifier can see it is a stent, but a reading is not a price: the app
-      // asks which stent it is instead of putting money on a guess.
+      const cap = capFor(l, kneeBill);
+      // a brand name ("Xience Alpine stent") does not say which ceiling applies, so
+      // the app asks which stent it is instead of putting money on a guess. The
+      // wording on the line raises this question, never the model's reading.
       if (!cap) {
-        if (conf >= 0.6 && (l.cat === "coronaryStentDES" || l.cat === "coronaryStentBMS")) {
+        if (!given(l) && saysStent(l.name)) {
           flags.push({
             level: "info",
             code: "Ceiling category",
             title: `Which stent is “${l.name}”?`,
-            detail: `The line classifier reads this as a coronary stent (${Math.round(
-              conf * 100
-            )}% confidence), but the line does not say whether it is drug eluting or bare metal, and the two ceilings are far apart. Ask for the sticker and the brand, then the right ceiling applies.`,
+            detail:
+              "The line says stent, but not whether it is drug eluting or bare metal, and the two ceilings are far apart. Ask for the sticker and the brand, then the right ceiling applies.",
             money: 0,
             source: "NPPA coronary stent ceilings, S.O. 1587(E) of 25 March 2026",
             ids: [l.id]
           });
         }
-        if (conf >= 0.6 && l.cat === "kneeComponent") {
+        if ((!given(l) || given(l) === "knee:whole") && saysKneeDevice(l.name)) {
           flags.push({
             level: "info",
             code: "Ceiling category",
             title: `Which knee component is “${l.name}”?`,
-            detail: `The line classifier reads this as a knee implant component (${Math.round(
-              conf * 100
-            )}% confidence). NPPA fixes the knee ceiling component by component, so ask for the component-wise break-up, the brand and the sticker before questioning the price.`,
+            detail:
+              "The line names a knee implant but not one component. NPPA fixes the knee ceiling component by component, so ask for the component-wise break-up, the brand and the sticker before questioning the price.",
             money: 0,
             source: "NPPA knee ceilings, S.O. 6222(E) of 13 November 2026",
             ids: [l.id]
@@ -527,6 +881,7 @@
           source: cap.source,
           capKey: cap.key,
           capLabel: cap.label,
+          cap: cap.cap,
           ids: [l.id]
         });
       }
@@ -565,7 +920,7 @@
     // 5. notified device with no fixed ceiling
     for (const l of lines) {
       if (NOT_DEVICE_RE.test(l.name)) continue;
-      if (findCap(l.name, kneeBill) || !isMarginCapped(l.name)) continue;
+      if (capFor(l, kneeBill) || !isMarginCapped(l.name)) continue;
       flags.push({
         level: "info",
         code: "Invoice",
@@ -618,7 +973,10 @@
 
     const contestable = flags.filter(f => f.level === "high").reduce((a, f) => a + (f.money || 0), 0);
     const potential = flags.reduce((a, f) => a + (f.potential || 0), 0);
-    return { flags, sum: net, grossSum: sum, tax, credits: Number(credits) || 0, contestable, potential };
+    // `details` is kept beside the flags: a detail missing from a stent line is a
+    // billing requirement not met, not a charge in dispute
+    const details = stentDetailFlags(lines, kneeBill);
+    return { flags, details, sum: net, grossSum: sum, tax, credits: owed, contestable, potential };
   }
 
   /* ---------------- letter ---------------- */
@@ -663,11 +1021,12 @@ ${today}`;
       .join("\n\n");
 
     const capKeys = new Set(high.filter(f => f.capKey).map(f => f.capKey));
-    const deviceAsked = high.some(f => f.capKey || f.code === "Invoice");
+    const deviceAsked = high.some(f => f.capKey || f.code === "Invoice" || f.code === "Stent details");
     const asks = ["a revised itemised bill with the above charges corrected, or explained in writing"];
     if (deviceAsked) asks.push("the implant invoice and the MRP sticker with the batch number, where a device is billed");
     if (high.some(f => f.code === "Package")) asks.push("a written break-up of what the package rate includes");
-    const askList = asks.map((a, i) => `(${"abc"[i]}) ${a}${i === asks.length - 1 ? "." : ";"}`).join("\n");
+    if (info.some(f => f.code === "Summary bill")) asks.push("the itemised bill behind every section printed only as a total");
+    const askList = asks.map((a, i) => `(${"abcdef"[i]}) ${a}${i === asks.length - 1 ? "." : ";"}`).join("\n");
     // NPPA sets these ceilings, so it is the first place to take a price above one
     const nppa = capKeys.size ? "the National Pharmaceutical Pricing Authority (Pharma Jan Samadhan), for the device price, " : "";
     const stentPara = [...capKeys].some(k => /^(bms|des|stent_untyped)$/.test(k))
@@ -701,6 +1060,74 @@ ${m.patient || "[your name]"}
 ${today}`;
   }
 
-  G.Engine = { money, num, norm, findCap, isMarginCapped, parseBillText, auditBill, buildLetter };
+  /* ---------------- the complaint file ---------------- */
+  // The orders a set of flags relies on, with the figure each one was used for.
+  // Only orders that a flag cites are listed.
+  function ordersFor(flags) {
+    const P = G.PRICE_CAPS || {};
+    const out = [];
+    const cited = (re, codes) => (flags || []).filter(f => re.test(f.capKey || "") || (codes.includes(f.code) && re.test(f.source || "")));
+    const priced = list => [...new Set(list.filter(f => f.cap).map(f => `${f.capLabel}: ${money(f.cap)}, exclusive of GST`))];
+    const ceilingCodes = ["Ceiling category", "Ceiling expired"];
+    const stent = cited(/^(des|bms|stent_untyped)$|coronary stent ceiling|S\.O\. 1587/, ceilingCodes);
+    const knee = cited(/^knee|S\.O\. 6222/, ceilingCodes);
+    if (stent.length)
+      out.push({
+        name: "NPPA order S.O. 1587(E) of 25 March 2026",
+        says: "Ceiling prices for coronary stents, in force from 1 April 2026.",
+        used: priced(stent).length ? priced(stent) : (P.devices || []).map(d => `${d.label}: ${money(d.cap)}, exclusive of GST`)
+      });
+    if (knee.length)
+      out.push({
+        name: "NPPA order S.O. 6222(E) of 13 November 2026",
+        says: "Keeps in force, to 15 January 2027, the knee implant ceilings first notified by S.O. 2668(E) of 16 August 2017. They apply component by component.",
+        used: priced(knee)
+      });
+    if ((flags || []).some(f => f.code === "Ceiling price"))
+      out.push({
+        name: "CBIC notification 9/2025-CT(R), in force from 22 September 2025",
+        says: `GST on these devices is ${P.gstPct}%. The ceilings exclude GST, so an amount is questioned only above the ceiling plus ${P.gstPct}%.`,
+        used: []
+      });
+    if ((flags || []).some(f => f.code === "Stent details" || /^(des|bms|stent_untyped)$/.test(f.capKey || "")))
+      out.push({
+        name: "NPPA notification of 12 February 2018",
+        says: "Hospitals that bill patients directly must keep to the stent ceilings and show the stent's category, brand, manufacturer or importer and batch number separately on the bill.",
+        used: []
+      });
+    return out;
+  }
+
+  // Everything a complaint needs, in one plain structure: the flagged lines, the
+  // price orders relied on, and the letter. export.js draws it as one PDF.
+  function buildDossier(bill) {
+    const { meta = {}, flags = [], lines = [], sum = 0, statedTotal = 0, contestable = 0 } = bill || {};
+    const byId = new Map(lines.map(l => [l.id, l]));
+    const confirmed = lines.filter(l => given(l) && flags.some(f => (f.ids || []).includes(l.id)));
+    return {
+      title: "Hospital bill: charges in question",
+      facts: [
+        ["Hospital", meta.hospital], ["Patient", meta.patient], ["Bill number", meta.billNo], ["Bill date", meta.date],
+        ["Stated total", statedTotal ? money(statedTotal) : ""], ["Lines add up to", lines.length ? money(sum) : ""],
+        ["Contestable", contestable ? money(contestable) : ""]
+      ].filter(([, v]) => v),
+      flagged: flags.map(f => ({
+        title: f.title,
+        rule: `${f.code} · ${f.source}`,
+        detail: f.detail,
+        amount: f.money ? money(f.money) : "",
+        lines: (f.ids || []).map(id => byId.get(id)).filter(Boolean).map(l => ({ name: l.name, qty: Number(l.qty) || 0, rate: money(l.rate), amount: money(l.amount) }))
+      })),
+      orders: ordersFor(flags),
+      letter: buildLetter(meta, flags),
+      notes: [
+        "Each flag is a question to put to the hospital, not a finding of fraud.",
+        "This file was made on the patient's own device from the bill as read there. Attach a copy of the bill itself.",
+        ...confirmed.map(l => `The bill does not say what “${l.name}” is. The family confirmed it.`)
+      ]
+    };
+  }
+
+  G.Engine = { money, num, norm, findCap, isMarginCapped, parseBillText, auditBill, buildLetter, chargeKind, unclear, stentDetails, ordersFor, buildDossier };
 })(typeof window !== "undefined" ? window : globalThis);
 if (typeof module !== "undefined" && module.exports) module.exports = globalThis.Engine;

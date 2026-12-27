@@ -4,6 +4,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 
 const state = {
   lines: [],
+  sections: [],
   statedTotal: 0,
   credits: 0,
   meta: { hospital: "", patient: "", billNo: "", date: "" },
@@ -12,6 +13,12 @@ const state = {
   sum: 0,
   potential: 0
 };
+
+// one way into the audit. What a stent line leaves out is listed after the flags.
+function audit() {
+  const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date, { sections: state.sections });
+  Object.assign(state, res, { flags: [...res.flags, ...res.details] });
+}
 
 let uid = 0;
 const nextId = () => `l${++uid}`;
@@ -62,13 +69,105 @@ async function classifyLines() {
     l.catConfidence = r.confidence;
     l.catSource = r.source;
   });
+  await suggestAnswers(C, seq);
+  if (seq !== classifySeq) return;
   const info = C.status();
   setClassStatus(
     info.status === "ready"
-      ? "Each line is read by a sentence-embedding model (all-MiniLM-L6-v2) in this browser. Rows under 60% are marked for you to check."
-      : "The line model could not be downloaded, so a keyword reader is naming the lines instead. Its confidence stays below 60%, so it never puts a price ceiling on a line."
+      ? "Each line is read by a sentence-embedding model (all-MiniLM-L6-v2) in this browser. Rows under 60% are marked for you to check. It names and suggests; it never decides a flag."
+      : "The line model could not be downloaded, so a keyword reader is naming the lines instead. Its confidence stays below 60%. It never decides a flag."
   );
   render();
+}
+
+/* ---------------- what an unclear line means ---------------- */
+// The model suggests, the family confirms, and only the confirmed answer
+// (line.confirmed) is read by the rules.
+const ANSWERS = {
+  stent: [
+    ["coronaryStentDES", "Drug eluting stent"],
+    ["coronaryStentBMS", "Bare metal stent"],
+    ["notStent", "Not a heart stent"]
+  ],
+  knee: [
+    ["knee:femoral", "Femoral component"],
+    ["knee:tibial", "Tibial component"],
+    ["knee:trayWithInsert", "Tibial tray with insert"],
+    ["knee:insert", "Insert"],
+    ["knee:patella", "Patella"],
+    ["knee:whole", "The whole set"]
+  ],
+  kind: [
+    ["dose", "Medicine or consumable"],
+    ["device", "Implant or device"],
+    ["test", "Test or scan"],
+    ["service", "Room, doctor or service"]
+  ]
+};
+const ASK = { stent: "Which stent is this?", knee: "Which knee component is this?", kind: "What is this?" };
+const WHERE = {
+  stent: "Check the stent sticker or the discharge summary before you answer.",
+  knee: "Check the implant stickers or the operation note before you answer.",
+  kind: "Check the pharmacy slip or ask the ward before you answer."
+};
+
+const isKneeBill = () => state.lines.some(l => /(\bknee|\btkr\b|\btka\b)/i.test(l.name || ""));
+
+async function suggestAnswers(C, seq) {
+  const kneeBill = isKneeBill();
+  for (const l of state.lines) {
+    const about = E.unclear(l, kneeBill);
+    let ask = about, hint = null;
+    if (about === "kind") {
+      // a brand name alone ("Xience Alpine") may be a stent
+      hint = await C.suggest(l.name, "stent");
+      if (hint && hint.value !== "notStent") ask = "stent";
+      else hint = await C.suggest(l.name, "kind");
+    } else if (about) hint = await C.suggest(l.name, about);
+    if (seq !== classifySeq) return;
+    l.ask = ask;
+    l.hint = hint;
+  }
+}
+
+function openQuestions() {
+  const kneeBill = isKneeBill();
+  const unclearRepeats = new Set(state.flags.filter(f => f.code === "Repeat (unclear)").flatMap(f => f.ids));
+  const asked = new Map();
+  for (const l of state.lines) {
+    const about = E.unclear(l, kneeBill);
+    if (!about) continue;
+    const ask = about === "kind" ? l.ask || "kind" : about;
+    // "what is this?" is asked only where the answer changes a rule
+    if (ask === "kind" && !l.confirmed && !unclearRepeats.has(l.id)) continue;
+    const key = `${ask}|${E.norm(l.name)}`;
+    if (!asked.has(key)) asked.set(key, { ask, line: l, ids: [] });
+    asked.get(key).ids.push(l.id);
+  }
+  return [...asked.values()];
+}
+
+function renderQuestions() {
+  const questions = openQuestions();
+  $("#questions").hidden = !questions.length;
+  $("#questionList").innerHTML = questions
+    .map(({ ask, line, ids }) => {
+      const label = v => (ANSWERS[ask].find(([value]) => value === v) || [])[1];
+      const ref = `data-ids="${ids.join(",")}"`;
+      if (line.confirmed && line.confirmed !== "unsure" && label(line.confirmed))
+        return `<li><p><b>${escapeHtml(line.name)}</b></p><p>You confirmed: ${escapeHtml(label(line.confirmed))}. <button class="link" ${ref} data-answer="">Change</button></p></li>`;
+      const hint = line.hint && label(line.hint.value) ? line.hint : null;
+      const says = hint
+        ? `${hint.source === "model" ? "The model on this device" : "The built-in list"} suggests: ${label(hint.value).toLowerCase()} (closest name it knows: ${hint.nearest}). `
+        : "";
+      return `<li><p><b>${escapeHtml(line.name)}</b> ${ASK[ask]}</p>
+        <p class="hint">${escapeHtml(says + WHERE[ask])}</p>
+        <div class="answers">${ANSWERS[ask]
+          .filter(([v]) => !(v === "notStent" && /coronary|cardiac/i.test(line.name)))
+          .map(([v, text]) => `<button class="btn${hint && hint.value === v ? " suggested" : ""}" ${ref} data-answer="${v}">${escapeHtml(text)}</button>`)
+          .join("")}<button class="btn" ${ref} data-answer="unsure"${line.confirmed === "unsure" ? " disabled" : ""}>Not sure</button></div></li>`;
+    })
+    .join("");
 }
 
 function queueClassify() {
@@ -86,7 +185,10 @@ function renderTable() {
     const tr = document.createElement("tr");
     if (flagged.has(l.id)) tr.className = "flagged";
     const sure = Number(l.catConfidence) || 0;
-    const chip = l.cat
+    const told = Object.values(ANSWERS).flat().find(([v]) => v === l.confirmed);
+    const chip = told
+      ? `<span class="cat">${escapeHtml(told[1].toLowerCase())} · confirmed by you</span>`
+      : l.cat
       ? `<span class="cat${sure >= 0.6 ? "" : " unsure"}" title="Read by ${l.catSource === "model" ? "the in-browser model" : "the keyword fallback"}">${escapeHtml(
           CAT_LABEL[l.cat] || l.cat
         )}${l.catSource === "model" ? ` · ${Math.round(sure * 100)}%` : ""}${sure >= 0.6 ? "" : " · check"}</span>`
@@ -100,10 +202,19 @@ function renderTable() {
     body.appendChild(tr);
   });
 
+  // section totals are shown so they can be checked against the paper, but they
+  // are not charges and are not added up
+  state.sections.forEach(s => {
+    const tr = document.createElement("tr");
+    tr.className = "sectionRow";
+    tr.innerHTML = `<td><em>${escapeHtml(s.name)}</em> <span class="cat">section total, not a charge</span></td><td class="num"></td><td class="num"></td><td class="num">${E.money(s.amount)}</td><td></td>`;
+    body.appendChild(tr);
+  });
+
   if (state.credits) {
     const tr = document.createElement("tr");
     tr.className = "creditRow";
-    tr.innerHTML = `<td><em>Less: advances, discounts and credits</em></td><td class="num"></td><td class="num"></td><td class="num"><input data-credit="1" value="${state.credits}" inputmode="decimal"></td><td></td>`;
+    tr.innerHTML = `<td><em>Less: payments, advances, discounts and credits</em></td><td class="num"></td><td class="num"></td><td class="num"><input data-credit="1" value="${state.credits}" inputmode="decimal"></td><td></td>`;
     body.appendChild(tr);
   }
 
@@ -114,9 +225,11 @@ function renderTable() {
 function renderAudit() {
   const v = $("#verdict");
   // the letter lists the disputed charges only; paperwork requests are not charges
-  const dispute = state.flags.filter(f => f.level !== "info");
+  const dispute = state.flags.filter(f => f.level !== "info" && f.code !== "Stent details");
+  $("#exportFile").disabled = !state.flags.length;
+  renderQuestions();
 
-  if (!state.lines.length) {
+  if (!state.lines.length && !state.sections.length) {
     v.className = "verdict";
     v.innerHTML = `<p class="empty">Load a bill to see what does not add up.</p>`;
     $("#flags").innerHTML = "";
@@ -139,8 +252,8 @@ function renderAudit() {
   } else if (!state.contestable && !state.potential) {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Documents to request</p>
-      <p class="amount">${state.flags.length} charge${state.flags.length > 1 ? "s" : ""}</p>
-      <p class="sub">Nothing here is a clear overcharge, but ask the hospital for the paperwork behind ${state.flags.length > 1 ? "these charges" : "this charge"} before you pay.</p>`;
+      <p class="amount">${state.flags.length} request${state.flags.length > 1 ? "s" : ""}</p>
+      <p class="sub">Nothing here is a clear overcharge, but ask the hospital for the paperwork behind ${state.flags.length > 1 ? "these points" : "this point"} before you pay.</p>`;
   } else {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Contestable on this bill</p>
@@ -164,8 +277,7 @@ function renderAudit() {
 }
 
 function render() {
-  const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
-  Object.assign(state, res);
+  audit();
   renderTable();
   renderAudit();
 }
@@ -180,6 +292,7 @@ function syncMetaInputs() {
 function adopt(parsed) {
   const narrow = typeof window !== "undefined" && window.innerWidth < 700;
   state.lines = parsed.lines.map(l => ({ ...l, id: nextId() }));
+  state.sections = parsed.sections || [];
   state.statedTotal = parsed.statedTotal || 0;
   state.credits = parsed.credits || 0;
   // a parsed header replaces the old one, but a field the user typed is kept
@@ -241,6 +354,7 @@ function loadSample(s) {
   state.meta = { ...s.meta };
   state.statedTotal = s.statedTotal;
   state.credits = 0;
+  state.sections = [];
   state.lines = s.lines.map(([name, qty, rate, amount]) => ({ id: nextId(), name, qty, rate, amount, hasQty: true }));
   syncMetaInputs();
   render();
@@ -302,20 +416,38 @@ function preprocess(blob) {
   });
 }
 
-async function readBillImage(blob) {
+const readable = parsed => parsed.lines.length || parsed.sections.length;
+
+async function readBillImage(blob, langs) {
   setStatus("Preparing the photo on this device…");
   try {
     await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
     const prepared = await preprocess(blob);
-    const { data } = await window.Tesseract.recognize(prepared, "eng", {
-      logger: m => {
-        if (m.status === "recognizing text") setStatus(`Reading the bill on this device… ${Math.round(m.progress * 100)}%`);
-      }
-    });
-    const parsed = E.parseBillText(data.text, {});
-    if (!parsed.lines.length) throw new Error("no lines");
+    const read = async (lang, what) =>
+      (
+        await window.Tesseract.recognize(prepared, lang, {
+          logger: m => {
+            if (m.status === "recognizing text") setStatus(`Reading ${what} on this device… ${Math.round(m.progress * 100)}%`);
+          }
+        })
+      ).data;
+    const lang = langs || $("#billLang").value;
+    let text;
+    if (lang === "eng") text = (await read("eng", "the bill")).text;
+    else {
+      // words from the Tamil or Hindi reader, numbers from the English one
+      const own = await read(lang, "the words");
+      const english = await read("eng", "the numbers");
+      text = window.BillLang.mergeReadings(own.lines, english.lines) || own.text;
+    }
+    const parsed = E.parseBillText(text, {});
+    if (!readable(parsed)) throw new Error("no lines");
     adopt(parsed);
-    setStatus(`Read ${parsed.lines.length} lines on this device. Check them against the paper before relying on the audit.`);
+    setStatus(
+      parsed.lines.length
+        ? `Read ${parsed.lines.length} lines on this device. Check them against the paper before relying on the audit.`
+        : "Only section totals were read, no charge lines. If the paper has the lines, take a closer photo. If it does not, ask for the itemised bill."
+    );
   } catch (err) {
     setStatus("Could not read that image. Whatever bill was already on screen is unchanged; paste the text instead, or type the lines in below.");
     $("#pasteWrap").hidden = false;
@@ -364,29 +496,63 @@ function wire() {
     const text = $("#pasteBox").value;
     if (!text.trim()) return;
     const parsed = E.parseBillText(text, {});
-    if (!parsed.lines.length) {
+    if (!readable(parsed)) {
       setStatus("That text did not look like a bill, so nothing on screen was changed. Paste the charge lines with their amounts.");
       return;
     }
     adopt(parsed);
+    setStatus("");
   });
 
   $("#sampleA").addEventListener("click", () => loadSample(SAMPLE_A));
   $("#sampleB").addEventListener("click", () => loadSample(SAMPLE_B));
 
-  $("#samplePhoto").addEventListener("click", async () => {
+  const samplePhoto = (lang, langs) => () => {
     if (!window.DemoBill) return;
     setStatus("Drawing a sample bill photo…");
     const canvas = document.createElement("canvas");
-    window.DemoBill.draw(canvas);
-    canvas.toBlob(blob => readBillImage(blob), "image/png");
+    window.DemoBill.draw(canvas, lang);
+    $("#billLang").value = langs;
+    canvas.toBlob(blob => readBillImage(blob, langs), "image/png");
+  };
+  $("#samplePhoto").addEventListener("click", samplePhoto("en", "eng"));
+  $("#samplePhotoTa").addEventListener("click", samplePhoto("ta", "tam+eng"));
+  $("#samplePhotoHi").addEventListener("click", samplePhoto("hi", "hin+eng"));
+
+  $("#questionList").addEventListener("click", e => {
+    const b = e.target.closest("[data-answer]");
+    if (!b) return;
+    const ids = new Set(b.dataset.ids.split(","));
+    for (const l of state.lines) {
+      if (!ids.has(l.id)) continue;
+      if (b.dataset.answer) l.confirmed = b.dataset.answer;
+      else delete l.confirmed;
+    }
+    render();
+  });
+
+  $("#exportFile").addEventListener("click", async () => {
+    const button = $("#exportFile");
+    button.disabled = true;
+    try {
+      const pdf = await window.ComplaintFile.toPdf(E.buildDossier(state));
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(pdf);
+      a.download = window.ComplaintFile.fileName(state.meta.billNo);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      $("#exportStatus").textContent = "Saved on this device. Attach it to your complaint with a copy of the bill.";
+    } catch {
+      $("#exportStatus").textContent = "The file could not be made in this browser. Use Print or save PDF for the letter.";
+    }
+    $("#exportStatus").hidden = false;
+    button.disabled = false;
   });
 
   $("#linesBody").addEventListener("input", e => {
     if (e.target.dataset.credit) {
       state.credits = E.num(e.target.value);
-      const rc = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
-      Object.assign(state, rc);
+      audit();
       $("#lineSum").textContent = E.money(state.sum || 0);
       renderAudit();
       return;
@@ -396,7 +562,14 @@ function wire() {
     if (Number.isNaN(i) || !k) return;
     const l = state.lines[i];
     if (!l) return;
-    if (k === "name") { l.name = e.target.value; queueClassify(); }
+    if (k === "name") {
+      // an answer given for the old name does not carry over to a new one
+      l.name = e.target.value;
+      delete l.confirmed;
+      delete l.ask;
+      delete l.hint;
+      queueClassify();
+    }
     else {
       l[k] = E.num(e.target.value);
       // a line typed by hand follows its own qty and rate; a line read off a
@@ -408,8 +581,7 @@ function wire() {
         if (cell) cell.value = l.amount;
       }
     }
-    const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
-    Object.assign(state, res);
+    audit();
     $("#lineSum").textContent = E.money(state.sum || 0);
     renderAudit();
     renderTableHighlight();
@@ -438,8 +610,7 @@ function wire() {
 
   $("#statedTotal").addEventListener("input", e => {
     state.statedTotal = E.num(e.target.value);
-    const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date);
-    Object.assign(state, res);
+    audit();
     $("#lineSum").textContent = E.money(state.sum || 0);
     renderAudit();
   });
@@ -450,7 +621,7 @@ function wire() {
       state.meta[k] = el.value;
       state.metaTyped = { ...(state.metaTyped || {}), [k]: el.value };
       // the bill date decides whether a time-limited ceiling still applies
-      Object.assign(state, E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date));
+      audit();
       renderAudit();
     });
   });

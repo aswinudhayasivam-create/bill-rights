@@ -644,4 +644,309 @@ t("a knee implant with no component named asks for the break-up instead of prici
   assert.strictEqual(r.flags.filter(f => f.code === "Ceiling price").length, 0);
 });
 
+/* ---------------- repeats: doses, strengths and re-prints ---------------- */
+require("../lang.js");
+require("../classifier.js");
+require("../export.js");
+const fs = require("fs");
+const path = require("path");
+const L = globalThis.BillLang;
+const auditText = text => {
+  const p = E.parseBillText(text, {});
+  return { p, r: E.auditBill(p.lines, p.statedTotal, p.credits, p.meta.date || "02/12/2026", p) };
+};
+const repeats = r => r.flags.filter(f => /^Repeat/.test(f.code));
+
+t("three identical drug lines are three doses, not one charge printed twice", () => {
+  const { p, r } = auditText(`Inj Ceftriaxone 1g 1 450 450
+Inj Ceftriaxone 1g 1 450 450
+Inj Ceftriaxone 1g 1 450 450
+Total 1350`);
+  assert.strictEqual(p.lines.length, 3);
+  assert.strictEqual(r.flags.length, 0);
+  assert.strictEqual(r.contestable, 0);
+  assert.ok(!/removed/.test(E.buildLetter({}, r.flags)));
+});
+
+t("two strengths of one drug at the same price are two different charges", () => {
+  const { p, r } = auditText(`Tab Paracetamol 500mg 1 20 20
+Tab Paracetamol 650mg 1 20 20
+Total 40`);
+  assert.deepStrictEqual(p.lines.map(l => l.name), ["Tab Paracetamol 500mg", "Tab Paracetamol 650mg"]);
+  assert.strictEqual(r.flags.length, 0);
+});
+
+t("a strength stays in the name wherever the bill prints it", () => {
+  const names = E.parseBillText(`Dolo 650 1 20 20
+Paracetamol 1 500mg 20 20
+Inj Pan 40 mg 1 50 50
+Dextrose 5% 1 60 60`).lines.map(l => l.name);
+  assert.deepStrictEqual(names, ["Dolo 650", "Paracetamol 500mg", "Inj Pan 40 mg", "Dextrose 5%"]);
+});
+
+t("a repeated consumable is separate pieces, not a double charge", () => {
+  const { r } = auditText(`Syringe 5ml 1 12 12
+Syringe 5ml 1 12 12
+Surgical gloves 1 40 40
+Surgical gloves 1 40 40
+Total 104`);
+  assert.strictEqual(r.flags.length, 0);
+});
+
+t("a true duplicate is still flagged with its amount", () => {
+  const { r } = auditText(`Nursing care (3 days) 3 800 2400
+Nursing care (3 days) 3 800 2400
+Total 4800`);
+  assert.strictEqual(repeats(r).length, 1);
+  assert.strictEqual(repeats(r)[0].money, 2400);
+});
+
+t("a drug row printed again under the same row number is a re-print, and only that copy is claimed", () => {
+  const { r } = auditText(`1. Room rent 1 5000 5000
+2. Inj Ceftriaxone 1g 1 450 450
+3. Inj Ceftriaxone 1g 1 450 450
+3. Inj Ceftriaxone 1g 1 450 450
+4. Syringe 5ml 1 20 20
+Total 6370`);
+  assert.strictEqual(repeats(r).length, 1);
+  assert.strictEqual(repeats(r)[0].money, 450);
+  assert.ok(/Row 3/.test(repeats(r)[0].title));
+});
+
+t("a quantity printed first, or numbering that restarts, does not prove a re-print", () => {
+  const first = auditText(`1 Inj Ceftriaxone 1g 450 450
+1 Inj Ceftriaxone 1g 450 450
+2 Syringe 5ml 10 20`);
+  const restart = auditText(`1. Inj Ceftriaxone 1g 1 450 450
+2. Syringe 5ml 1 12 12
+3. Tab Pan 40mg 1 9 9
+1. Inj Ceftriaxone 1g 1 450 450
+2. Syringe 5ml 1 12 12
+3. Tab Pan 40mg 1 9 9`);
+  assert.strictEqual(repeats(first.r).length, 0);
+  assert.strictEqual(repeats(restart.r).length, 0);
+});
+
+t("a repeated line that does not say what it is raises a question with no money", () => {
+  const { r } = auditText(`Zyfexa 1 900 900
+Zyfexa 1 900 900
+Total 1800`);
+  assert.strictEqual(repeats(r)[0].code, "Repeat (unclear)");
+  assert.strictEqual(r.contestable, 0);
+});
+
+/* ---------------- summary rows and payments ---------------- */
+t("a summary-only bill has no charges and no unexplained lump sum", () => {
+  const { p, r } = auditText(`City Hospital
+Total Room Charges 12,000
+Total Pharmacy Charges 18,450
+Grand Total 30,450`);
+  assert.strictEqual(p.lines.length, 0);
+  assert.deepStrictEqual(p.sections.map(s => s.amount), [12000, 18450]);
+  assert.strictEqual(p.statedTotal, 30450);
+  assert.ok(!r.flags.some(f => f.code === "Arithmetic"));
+  assert.strictEqual(r.contestable, 0);
+  assert.deepStrictEqual(r.flags.map(f => f.code), ["Summary bill"]);
+});
+
+t("a section printed only as a total is not a gap in the itemised lines", () => {
+  const { r } = auditText(`Inj Pan 40mg 1 50 50
+Total Investigations 700
+Total Room Charges 12,000
+Grand Total 12,750`);
+  assert.deepStrictEqual(r.flags.map(f => f.code), ["Summary bill"]);
+});
+
+t("real gaps are still flagged, in the lines and in the section totals", () => {
+  const lines = auditText(`Room rent 2 5000 10000
+Total Room Charges 12,000
+Grand Total 12,000`).r;
+  const summary = auditText(`Total Room Charges 12,000
+Total Pharmacy 5,000
+Grand Total 20,000`).r;
+  assert.strictEqual(lines.flags.find(f => f.code === "Arithmetic").money, 2000);
+  assert.strictEqual(summary.flags.find(f => f.code === "Arithmetic").money, 3000);
+});
+
+t("an insurance payment is a payment, never a charge", () => {
+  const { p, r } = auditText(`Room rent 1 5000 5000
+Paid by insurance 4,000
+Grand Total 5000`);
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(p.credits, 4000);
+  assert.deepStrictEqual(p.payments, [{ name: "Paid by insurance", amount: 4000 }]);
+  assert.strictEqual(r.flags.length, 0);
+});
+
+t("other payment rows are not charges, and an insurance desk fee still is", () => {
+  const p = E.parseBillText(`Room rent 1 5000 5000
+Paid by card 300
+Cashless settled 200
+Received by UPI 40
+Insurance amount 1000
+Co-payment 250
+TPA approved amount 9000
+TPA processing fee 500`);
+  assert.deepStrictEqual(p.lines.map(l => l.amount), [5000, 500]);
+  assert.strictEqual(p.credits, 1540);
+});
+
+/* ---------------- the model suggests, the family confirms ---------------- */
+const brand = more => [{ id: "l1", name: "Xience Skypoint", qty: 1, rate: 90000, amount: 90000, hasQty: true, ...more }];
+
+t("nothing the model says changes a flag", () => {
+  const plain = JSON.stringify(E.auditBill([...brand(), ...brand({ id: "l2" })], 180000, 0, "02/12/2026"));
+  for (const cat of [...globalThis.LineClassifier.categories]) {
+    const said = { cat, catConfidence: 0.99, ask: "stent", hint: { value: "coronaryStentDES", similarity: 0.99 } };
+    assert.strictEqual(JSON.stringify(E.auditBill([...brand(said), ...brand({ id: "l2", ...said })], 180000, 0, "02/12/2026")), plain, cat);
+  }
+});
+
+t("a stent type applies its ceiling only once the family confirms it", () => {
+  const cap = more => E.auditBill(brand(more), 90000, 0, "02/12/2026").flags.find(f => f.code === "Ceiling price");
+  assert.ok(!cap());
+  assert.ok(!cap({ confirmed: "unsure" }));
+  assert.strictEqual(cap({ confirmed: "coronaryStentDES" }).cap, 39186.03);
+  assert.strictEqual(cap({ confirmed: "coronaryStentBMS" }).cap, 10762.15);
+  assert.ok(/family confirmed/.test(cap({ confirmed: "coronaryStentDES" }).detail));
+});
+
+t("a type printed on the bill outranks a confirmation", () => {
+  const f = E.auditBill(brand({ name: "Drug eluting stent", confirmed: "coronaryStentBMS" }), 90000).flags.find(x => x.code === "Ceiling price");
+  assert.strictEqual(f.cap, 39186.03);
+});
+
+t("a confirmed knee component gets that component's ceiling", () => {
+  const f = E.auditBill(brand({ name: "Attune knee system", confirmed: "knee:insert" }), 90000, 0, "02/12/2026").flags.find(x => x.code === "Ceiling price");
+  assert.strictEqual(f.cap, 12711.05);
+});
+
+t("the app asks only about lines whose wording is unclear", () => {
+  const ask = name => E.unclear({ name });
+  assert.strictEqual(ask("Coronary stent"), "stent");
+  assert.strictEqual(ask("Attune knee system"), "knee");
+  assert.strictEqual(ask("Xience Skypoint"), "kind");
+  for (const n of ["Drug eluting stent", "Inj Ceftriaxone 1g", "Nursing care", "Biliary stent"]) assert.notStrictEqual(ask(n), "stent", n);
+});
+
+/* ---------------- Tamil and Hindi ---------------- */
+const INDIC = {
+  Tamil: `சன்ரைஸ் மருத்துவமனை
+நோயாளி பெயர்: குமார்
+அறை வாடகை (3 நாட்கள்) 3 4500 13500
+செவிலியர் கட்டணம் 3 800 2400
+செவிலியர் கட்டணம் 3 800 2400
+மருந்து பூசிய கரோனரி ஸ்டென்ட் 1 1,65,000 1,65,000
+மொத்த தொகை 1,83,300
+காப்பீடு செலுத்தியது 4,000`,
+  Hindi: `सनराइज अस्पताल
+मरीज़ का नाम: कुमार
+कमरे का किराया (3 दिन) ३ ४५०० १३५००
+नर्सिंग शुल्क 3 800 2400
+नर्सिंग शुल्क 3 800 2400
+ड्रग इल्यूटिंग कोरोनरी स्टेंट 1 1,65,000 1,65,000
+कुल योग 1,83,300
+बीमा द्वारा भुगतान 4,000`
+};
+for (const [language, text] of Object.entries(INDIC))
+  t(`a ${language} bill gives the same audit as the English one`, () => {
+    const own = auditText(text);
+    const english = auditText(`Sunrise Hospital
+Room rent (3 days) 3 4500 13500
+Nursing charges 3 800 2400
+Nursing charges 3 800 2400
+Drug eluting coronary stent 1 1,65,000 1,65,000
+Grand Total 1,83,300
+Paid by insurance 4,000`);
+    assert.deepStrictEqual(own.r.flags.map(f => [f.code, f.money]), english.r.flags.map(f => [f.code, f.money]));
+    assert.strictEqual(own.r.contestable, english.r.contestable);
+    assert.strictEqual(own.p.credits, 4000);
+    assert.ok(L.has(own.p.meta.hospital) && L.has(own.p.meta.patient));
+    assert.ok(L.has(own.p.lines[0].name), "the hospital's own words stay on the line");
+  });
+
+t("Tamil and Hindi section totals are not charges, and unknown words are never merged", () => {
+  assert.strictEqual(auditText("மொத்த அறை கட்டணம் 12,000\nमोटा 5\nகுல்").p.sections.length, 1);
+  assert.strictEqual(auditText("कुल कमरा शुल्क १२,०००").p.sections[0].amount, 12000);
+  assert.strictEqual(auditText("कुल प्रोटीन 200").p.lines[0].amount, 200);
+  assert.strictEqual(repeats(auditText("செஃபிக்ஸ் 1 90 90\nபான்டாப் 1 90 90").r).length, 0);
+});
+
+t("words come from the first reading and numbers from the second", () => {
+  const w = (text, x0, x1, confidence = 90) => ({ text, confidence, bbox: { x0, x1, y0: 0, y1: 20 } });
+  const line = words => [{ bbox: { x0: 0, x1: 900, y0: 0, y1: 20 }, words }];
+  const own = line([w("स्टेंट", 0, 90), w("ह", 300, 310, 5), w("65,000.00", 500, 600, 5)]);
+  const english = line([w("FSET8", 0, 90, 60), w("1", 300, 310), w("165,000.00", 500, 600)]);
+  assert.strictEqual(L.mergeReadings(own, english), "स्टेंट 1 165,000.00");
+  assert.strictEqual(L.mendTamil("மருத்துவம8ன 8 நாள்"), "மருத்துவமனை 8 நாள்");
+});
+
+/* ---------------- what a stent line has to show ---------------- */
+t("a stent line with nothing printed is asked for all four details", () => {
+  const { r } = auditText("Coronary stent 1 30000 30000");
+  assert.deepStrictEqual(r.details[0].missing, ["type", "brand", "manufacturer", "batch"]);
+  assert.strictEqual(r.details[0].money, 0);
+  assert.ok(/12 February 2018/.test(r.details[0].source));
+});
+
+t("only the missing details are named", () => {
+  const { r } = auditText("Xience Alpine drug eluting stent Abbott 1 38000 38000");
+  assert.deepStrictEqual(r.details[0].missing, ["batch"]);
+});
+
+t("details printed on the rows under a stent count, and a batch number is not an amount", () => {
+  const { p, r } = auditText(`Coronary stent DES 1 38000 38000
+Brand: Xience Alpine
+Manufacturer: Abbott Vascular
+Batch No: 40318
+Total 38000`);
+  assert.strictEqual(p.lines.length, 1);
+  assert.strictEqual(r.details.length, 0);
+  assert.strictEqual(r.flags.length, 0);
+  assert.deepStrictEqual(auditText("Coronary stent DES 1 38000 38000\nBatch No: nil").r.details[0].missing, ["brand", "manufacturer", "batch"]);
+});
+
+t("the stent details check leaves other lines alone and does not guess that a brand is missing", () => {
+  for (const n of ["Biliary stent", "PTCA with drug eluting stent", "Inj Ceftriaxone 1g", "Stent graft"])
+    assert.strictEqual(E.auditBill(mk([[n, 1, 500, 500]]), 500).details.length, 0, n);
+  const d = auditText("Flexyrap DES stent 1 38000 38000").r.details[0];
+  assert.ok(!d.missing.includes("brand"));
+  assert.ok(/Flexyrap/.test(d.detail));
+});
+
+/* ---------------- the complaint file ---------------- */
+t("the complaint file holds the flagged lines, the orders relied on and the letter", () => {
+  const { p, r } = auditText(`Kaveri Hospital
+Coronary stent drug eluting 1 90000 90000
+Total 90000`);
+  const flags = [...r.flags, ...r.details];
+  const d = E.buildDossier({ ...p, ...r, flags });
+  assert.strictEqual(d.flagged.length, flags.length);
+  assert.strictEqual(d.flagged[0].lines[0].amount, "₹90,000.00");
+  const orders = d.orders.map(o => o.name).join("; ");
+  assert.ok(/S\.O\. 1587\(E\)/.test(orders) && /9\/2025-CT\(R\)/.test(orders) && /12 February 2018/.test(orders));
+  assert.ok(!/6222/.test(orders), "an order no flag relies on is not listed");
+  assert.ok(d.orders[0].used[0].includes("39,186.03"));
+  assert.strictEqual(d.letter, E.buildLetter(p.meta, flags));
+  assert.ok(d.letter.includes("batch number"));
+});
+
+t("the PDF's object table points at its objects", () => {
+  const pdf = globalThis.ComplaintFile.pdfFromPages([1, 2].map(() => ({ jpeg: new Uint8Array([255, 216, 255, 217]), width: 1240, height: 1754, text: [{ s: "₹5 (a)", x: 100, y: 100, size: 20 }] })), "T");
+  const s = Buffer.from(pdf).toString("latin1");
+  const xref = Number(s.match(/startxref\n(\d+)/)[1]);
+  assert.ok(s.startsWith("%PDF-1.4") && s.slice(xref).startsWith("xref"));
+  const offsets = [...s.slice(xref).matchAll(/^(\d{10}) 00000 n/gm)].map(m => Number(m[1]));
+  assert.strictEqual(offsets.length, 10);
+  offsets.forEach((o, i) => assert.ok(s.slice(o).startsWith(`${i + 1} 0 obj`)));
+  assert.ok(s.includes("(Rs 5 \\(a\\))"));
+});
+
+t("no file in the app has a way to send the bill anywhere", () => {
+  for (const f of ["app.js", "engine.js", "lang.js", "classifier.js", "export.js", "demo-bill.js", "index.html"]) {
+    const code = fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+    assert.ok(!/\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|<form\b/.test(code), f);
+  }
+});
+
 console.log(`\n${pass} passing`);

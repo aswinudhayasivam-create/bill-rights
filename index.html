@@ -39,6 +39,13 @@
       <svg class="dzIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
       <p class="dzTitle">Drop a photo of the itemised bill</p>
       <p class="dzHint">JPG or PNG. The image is read in this browser and never uploaded. The reader itself is downloaded once, the first time you read a photo.</p>
+      <label class="langPick">Language printed on the bill
+        <select id="billLang">
+          <option value="eng">English</option>
+          <option value="tam+eng">Tamil and English / தமிழ்</option>
+          <option value="hin+eng">Hindi and English / हिन्दी</option>
+        </select>
+      </label>
       <div class="dzActions">
         <button class="btn" id="pick">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
@@ -52,6 +59,10 @@
       <p class="dzAlt">
         No bill handy?
         <button class="link" id="samplePhoto">Read a sample photo</button>
+        <span class="sep">/</span>
+        <button class="link" id="samplePhotoTa">Tamil photo</button>
+        <span class="sep">/</span>
+        <button class="link" id="samplePhotoHi">Hindi photo</button>
         <span class="sep">/</span>
         <button class="link" id="sampleA">Sample bill A</button>
         <span class="sep">/</span>
@@ -82,6 +93,12 @@
     <button class="link addLine" id="addLine">Add a line</button>
     <p class="classifier" id="classStatus" hidden></p>
 
+    <div class="questions" id="questions" hidden>
+      <h3>Lines that need your answer</h3>
+      <p class="hint">A suggestion is only a suggestion. Nothing changes in the audit until you confirm it.</p>
+      <ul id="questionList"></ul>
+    </div>
+
     <div class="totals">
       <label class="stated">Stated total<input id="statedTotal" inputmode="decimal" placeholder="0"></label>
       <span class="sumOfLines">Lines add up to <b id="lineSum">₹0.00</b></span>
@@ -111,7 +128,13 @@
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="4" y="9" width="16" height="7" rx="2"/><path d="M6 16h12v5H6z"/></svg>
         Print or save PDF
       </button>
+      <button class="btn primary" id="exportFile" disabled>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 20h14"/></svg>
+        Download complaint file
+      </button>
     </div>
+    <p class="hint" id="exportHint">The complaint file is one PDF with the flagged lines, the price orders relied on and this letter. It is made in this browser.</p>
+    <p class="ocr" id="exportStatus" role="status" hidden></p>
     <pre class="letter" id="letter">The dispute letter appears here once there is something to dispute.</pre>
   </section>
 </main>
@@ -119,17 +142,19 @@
 <footer>
   <div class="footCol">
     <h3>What this checks</h3>
-    <p>The lines against the stated total. Repeated charges. Lines that do not multiply out. Items billed separately inside a package rate. Charges above the NPPA ceiling price for coronary stents and for the components of knee implants, which are the only two device families NPPA fixes a ceiling for, and, for every other device, a request for the invoice and the MRP sticker so the trade margin can be checked. Each line is also named by a small model that runs in this browser, and a row it is not sure about is marked for you to check. Its accuracy has not been measured on a clean held-out set. On the 34 labelled lines that do not repeat the model's own examples it named 31 correctly; that set is small, I wrote it myself, and it still contains near-duplicates, so it is a check on the method, not a benchmark. The keyword fallback used when the model cannot load named 26 of the same 34. The full labelled set, the clean subset and the script that produces these numbers are in the repo under docs/.</p>
+    <p>The lines against the stated total. Repeated charges. Lines that do not multiply out. Items billed separately inside a package rate. Charges above the NPPA ceiling price for coronary stents and for the components of knee implants, which are the only two device families NPPA fixes a ceiling for, and, for every other device, a request for the invoice and the MRP sticker so the trade margin can be checked. Whether a coronary stent line shows the type, brand, manufacturer and batch number NPPA requires. Each line is also named by a small model that runs in this browser, and a row it is not sure about is marked for you to check. Where a line is unclear, the model suggests what it means and you confirm it; the model never decides a flag. Its accuracy has not been measured on a clean held-out set. On the 34 labelled lines that do not repeat the model's own examples it named 31 correctly; that set is small, I wrote it myself, and it still contains near-duplicates, so it is a check on the method, not a benchmark. The keyword fallback used when the model cannot load named 26 of the same 34. The full labelled set, the clean subset and the script that produces these numbers are in the repo under docs/.</p>
   </div>
   <div class="footCol">
     <h3>What it cannot check</h3>
-    <p>Whether a procedure was necessary, room-rent caps set by a state, or consumable rates. A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.</p>
+    <p>Whether a procedure was necessary, room-rent caps set by a state, or consumable rates. Whether a repeated medicine line was really given: each line is taken as a separate dose unless the same numbered row is printed twice. A bill that prints only section totals cannot be audited, so the app asks for the itemised bill. A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.</p>
   </div>
 </footer>
 
 <script src="data/prices.js"></script>
+<script src="lang.js"></script>
 <script src="engine.js"></script>
 <script src="classifier.js"></script>
+<script src="export.js"></script>
 <script src="demo-bill.js"></script>
 <script src="app.js"></script>
 </body>

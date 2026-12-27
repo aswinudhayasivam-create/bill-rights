@@ -3,8 +3,10 @@
    The model is a sentence-embedding model (all-MiniLM-L6-v2) run in the browser
    by transformers.js: each category has a handful of example lines, a new line
    is embedded, and the closest category wins. Nothing leaves the device.
-   If the model cannot be downloaded, a keyword reader takes over and says so,
-   and its confidence is kept low so it never drives a price ceiling. */
+   If the model cannot be downloaded, a keyword reader takes over and says so.
+   Nothing here decides anything: a category is a label on the row, and suggest()
+   proposes an answer for a person to confirm. The rules in engine.js read only the
+   bill's own wording and what the family confirmed. */
 (function (G) {
   const MODEL_URL = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2";
   const MODEL_ID = "Xenova/all-MiniLM-L6-v2";
@@ -89,6 +91,40 @@
     [/procedure|theatre|anaesth|anesth|surgery|surgical/i, () => "procedure"],
     [/consumable|glove|syringe|dressing|drape/i, () => "consumable"]
   ];
+
+  // Names an unclear line is compared with when the app asks what it is. The
+  // nearest one is shown next to the suggestion, so a person can see why it was
+  // made. Kept apart from PROTOTYPES, so the measured categories do not move.
+  const REFERENCES = {
+    stent: {
+      coronaryStentDES: [
+        "Xience Alpine", "Xience Xpedition", "Xience Prime", "Xience Sierra", "Promus Premier", "Promus Element", "Synergy",
+        "Resolute Onyx", "Resolute Integrity", "Endeavor Sprint", "Ultimaster Tansei", "Orsiro", "Supraflex Cruz", "BioMime", "Yukon Choice PC",
+        "BioFreedom", "BioMatrix Flex", "Nobori", "Coroflex ISAR", "Firehawk", "Taxus Liberte", "Cypher Select", "Tetriflex"
+      ],
+      coronaryStentBMS: ["Multi-Link Vision", "Multi-Link 8", "Driver Sprint", "Integrity bare metal", "Rebel platinum chromium", "Veriflex", "PRO-Kinetic Energy", "Coroflex Blue", "Omega bare metal", "Kaname"],
+      notStent: [
+        "guide wire", "guiding catheter", "balloon catheter", "sheath introducer", "inflation device", "contrast dye", "closure device",
+        "Foley catheter", "antibiotic injection", "tablet", "syringe", "gloves", "service charge", "lab test", "mesh", "suture"
+      ]
+    },
+    knee: {
+      "knee:femoral": ["knee femoral component", "femoral knee component cobalt chromium"],
+      "knee:tibial": ["knee tibial component", "tibial knee component titanium"],
+      "knee:trayWithInsert": ["tibial tray with insert", "tibial base plate and insert"],
+      "knee:insert": ["articulating surface", "polyethylene knee insert"],
+      "knee:patella": ["patella button", "patellar component"],
+      "knee:whole": ["complete knee system", "total knee implant set", "knee implant system"]
+    },
+    kind: {
+      dose: ["injection vial", "tablet", "capsule", "antibiotic", "IV fluid", "syringe", "gloves", "dressing pad", "cannula", "medicine brand name"],
+      device: ["implant", "surgical mesh", "pacemaker", "orthopaedic screw", "intraocular lens"],
+      test: ["blood test", "scan", "culture and sensitivity", "x-ray", "liver function test"],
+      service: ["nursing charges", "room rent", "doctor visit", "procedure charges", "administration charges", "equipment usage charge"]
+    }
+  };
+  // Under this similarity the nearest name is not near enough to be worth saying
+  const NEAR_ENOUGH = 0.55;
 
   const KEYWORD_CONFIDENCE = 0.45;
   const state = { status: "idle", extractor: null, vectors: null, error: "" };
@@ -200,6 +236,57 @@
     return result;
   }
 
+  // sizes, counts and the word "stent" itself say nothing about which product a
+  // line is, and would pull it towards any listed name that shares them
+  const bareName = s =>
+    String(s || "")
+      .replace(/\b(?:coronary|cardiac|stents?|system|device)\b/gi, " ")
+      .replace(/\d+(?:\.\d+)?\s*(?:[x\u00d7]\s*\d+(?:\.\d+)?)?\s*(?:mm|cm)?/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  // Without the model, only a name printed the way the list has it is recognised
+  function listSuggest(name, about) {
+    const words = ` ${norm(name)} `;
+    const rows = Object.entries(REFERENCES[about] || {}).flatMap(([value, names]) => names.map(nearest => ({ value, nearest })));
+    const whole = rows.filter(r => words.includes(` ${norm(r.nearest)} `)).sort((a, b) => b.nearest.length - a.nearest.length)[0];
+    // a family name ("Xience") is enough only when every product in it is one type
+    const family = about === "stent" ? rows.filter(r => r.value !== "notStent" && norm(r.nearest).split(" ")[0].length > 5 && words.includes(` ${norm(r.nearest).split(" ")[0]} `)) : [];
+    const hit = whole || (new Set(family.map(r => r.value)).size === 1 ? family[0] : null);
+    return hit ? { ...hit, similarity: 0, source: "list" } : null;
+  }
+
+  // A proposed answer to "what is this line?", or null when nothing is near
+  // enough. The caller shows it to a person. It is never passed to the audit.
+  async function suggest(name, about) {
+    const set = REFERENCES[about];
+    const text = about === "stent" ? bareName(name) : String(name || "").trim();
+    if (!set || !text) return null;
+    if (!(state.status === "ready" && state.extractor)) return listSuggest(name, about);
+    const key = `${about}|${norm(text)}`;
+    if (cache.has(key)) return cache.get(key);
+    let result = null;
+    try {
+      if (!state.references) state.references = {};
+      if (!state.references[about]) {
+        const rows = Object.entries(set).flatMap(([value, names]) => names.map(n => ({ value, nearest: n })));
+        const vectors = await embed(rows.map(r => r.nearest));
+        state.references[about] = rows.map((r, i) => ({ ...r, vector: vectors[i] }));
+      }
+      const [row] = await embed([text]);
+      let best = null;
+      for (const r of state.references[about]) {
+        const similarity = dot(row, r.vector);
+        if (!best || similarity > best.similarity) best = { value: r.value, nearest: r.nearest, similarity, source: "model" };
+      }
+      if (best && best.similarity >= NEAR_ENOUGH) result = { ...best, similarity: Math.round(best.similarity * 100) / 100 };
+    } catch (err) {
+      return listSuggest(name, about);
+    }
+    cache.set(key, result);
+    return result;
+  }
+
   async function classifyMany(names, onStatus) {
     await ensure(onStatus);
     const out = [];
@@ -212,6 +299,8 @@
     classifyMany,
     classifyOne,
     keywordClassify,
+    suggest,
+    references: REFERENCES,
     status: () => ({ status: state.status, error: state.error, model: MODEL_ID }),
     categories: Object.keys(PROTOTYPES)
   };

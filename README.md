@@ -7,15 +7,18 @@ Read the bill before you pay it. Bill Rights audits an itemised Indian hospital 
 
 ## What it does
 
-1. You give it a bill: a photo, pasted text, or typed lines.
+1. You give it a bill: a photo, pasted text, or typed lines. Printed bills are read in English, Tamil and Hindi.
 2. It rebuilds the bill as an editable table you can correct, and audits it:
    - the lines against the stated total
-   - the same charge repeated at the same amount
+   - the same charge repeated at the same amount. A medicine or consumable line that repeats is a separate dose or piece, and is flagged only when the same numbered row is printed twice
    - lines that do not multiply out (qty x rate vs amount)
    - items billed separately inside a package rate
    - charges above the NPPA ceiling price for cardiac stents and for the notified components of knee implants
+   - coronary stent lines that do not show the type, brand, manufacturer and batch number NPPA requires
+   - bills, or sections of a bill, that print only a total, where the itemised bill has to be asked for
    - devices with no fixed ceiling price, where the invoice, the MRP sticker and the trade margin need checking
 3. It produces a dispute letter to the medical superintendent, citing the ceiling prices, NPPA for a device price, the State's clinical establishments law (the central Act where the State has adopted it) and the consumer helpline.
+4. It saves one PDF, made in the browser, with the flagged lines, the price orders relied on and the letter, to attach to a complaint.
 
 Every flag shows the amount in question and the rule it comes from. Nothing is sent anywhere: the letter is copied or printed from your own browser.
 
@@ -32,9 +35,13 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js` (parsing and audit rules, no DOM), `classifier.js` (the line classifier), `data/prices.js` (ceiling prices), `demo-bill.js` (the synthetic sample bill), `test/engine.test.js`.
+Files: `index.html`, `styles.css`, `app.js` (UI, OCR, letter output), `engine.js` (parsing and audit rules, no DOM), `lang.js` (Tamil and Hindi bill words), `classifier.js` (the line classifier and suggestions), `export.js` (the complaint PDF), `data/prices.js` (ceiling prices), `demo-bill.js` (the synthetic sample bill), `test/engine.test.js`.
 
-The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. The one model in the app names each line: `classifier.js` embeds the line and the category examples with all-MiniLM-L6-v2 (transformers.js, in the browser) and returns a category with a confidence. A row under 60% is marked for the reader to check. A confident reading never puts money on a line on its own: when it reads a brand name as a stent but the line does not say drug eluting or bare metal, the app asks which one it is instead of applying either ceiling, because the two ceilings are far apart. If the model cannot be downloaded, a keyword reader takes over, says so, and its confidence stays below that line.
+The audit itself is a rule engine, not a language model, so the same bill gives the same answer every time. The model never decides a flag: the rules read only the bill's own wording and what the family confirmed, and a test checks that no reading by the model changes the audit. The one model in the app names each line: `classifier.js` embeds the line and the category examples with all-MiniLM-L6-v2 (transformers.js, in the browser) and returns a category with a confidence. A row under 60% is marked for the reader to check. Where a line is unclear, such as a brand name that does not say drug eluting or bare metal, the model suggests what it means and shows the closest name it knows. The family confirms or corrects it from the sticker or discharge summary, and only then does a ceiling apply, because the two ceilings are far apart. A type printed on the bill outranks any answer. If the model cannot be downloaded, a keyword reader takes over, says so, and its confidence stays below that line.
+
+**Suggestions, measured:** on the 32 lines in `docs/stent-lines.json`, none of which is in the reference list word for word, the model suggested the right stent type (or "not a stent") for 22, a wrong one for none, and made no suggestion for 10. I wrote that set myself, and one fix was made after a wrong suggestion on a line that is now in it, so it is a check on the method, not a benchmark. Method and misses: `docs/classifier-accuracy.md`.
+
+**Tamil and Hindi:** `lang.js` is a fixed glossary, not a translator. It turns the terms it knows into the English ones the rules read and keeps the printed words on the line, so the hospital can recognise it. A photo is read twice, once for the words and once for the numbers, because the Tamil and Hindi readers drop digits. It has been tested on bills drawn for the purpose, not on real hospital bills: see `docs/tamil-hindi-reading.md`.
 
 **Accuracy, and what it is not:** the classifier has not been measured on a clean held-out set. On the 34 labelled charge lines in `docs/lines.json` that do not repeat the model's own example lines, it named 31 correctly (91.2%); the keyword fallback named 26 (76.5%). That set is small, I wrote it myself, and it still contains near-duplicates, so it is a check on the method, not a benchmark. An earlier accuracy figure on this page is withdrawn: 27 of the 61 labelled lines appear verbatim in the prototype lists in `classifier.js`, so that set was measuring the examples against themselves. `docs/lines-clean.json` is the subset with those 27 removed and `docs/bench-clean.js` reproduces the numbers above. The three misses are recorded in `docs/classifier-accuracy.md`.
 
@@ -54,10 +61,14 @@ The audit itself is a rule engine, not a language model, so the same bill gives 
 node test/engine.test.js
 ```
 
-75 tests, covering parsing (subtotals, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, and the letter.
+104 tests, covering parsing (subtotals, section totals, payments, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, repeated doses and re-prints, Tamil and Hindi bills, the stent details check, the letter and the complaint file.
 
 ## Limits
 
+- A medicine row re-printed without row numbers cannot be told from a second dose, so it is not flagged. The app does not know how many doses were given: the ward's medicine chart does.
+- A bill that prints only section totals cannot be audited. The app says so and asks for the itemised bill.
+- A Tamil or Hindi word that is not in the glossary stays as printed, and no rule recognises it. The letter is in English. Handwriting is not read.
+- The stent details check reports what it could not find on the line as read. A photo can lose small print, so check the paper and the sticker first. A word it does not know is taken as the brand rather than reported missing.
 - The audit only checks what is on the page. Whether a procedure was necessary, whether a room rent respects a state cap, or whether a consumable rate is fair cannot be told from a bill, and Bill Rights does not pretend otherwise.
 - **Why only two device families have a ceiling.** NPPA fixes ceiling prices for coronary stents and for orthopaedic knee implants for knee replacement systems, and for nothing else. Its own medical devices page lists every notification it has issued, and those are the only two families with a ceiling price; the rest of the device list is trade margin rationalisation (oxygen concentrators, pulse oximeters, blood pressure monitors, nebulizers, digital thermometers, glucometers). So the app quotes a ceiling where a ceiling exists, and asks for the invoice, the MRP sticker and the batch where the device is margin-capped instead. Source: http://nppa.gov.in/en/medicaldevices-2, read 25 December 2026.
 
