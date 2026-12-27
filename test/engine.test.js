@@ -1056,11 +1056,20 @@ t("once the rows are confirmed the letter may say the gap has no line", () => {
   assert.ok(/charged with no line/.test(E.buildLetter({}, r.flags)));
 });
 
-t("a bill whose rows reconcile is never held", () => {
+t("a bill whose rows reconcile still audits cleanly, and is held until the rows are confirmed", () => {
   const rows = mk([["Room charge", 1, 5000, 5000], ["Nursing care", 1, 1000, 1000]]);
   const r = E.auditBill(rows, 6000, 0, "02/12/2026", { rowsConfirmed: false });
+  // the rows add up to the printed total, so the arithmetic has nothing to flag
   assert.strictEqual(r.needsRows, false);
-  assert.ok(!E.buildLetter({}, r.flags).startsWith("The letter is held"));
+  assert.strictEqual(r.flags.length, 0);
+  assert.strictEqual(r.contestable, 0);
+  // but nobody has compared them with the paper, so nothing is claimed from them
+  assert.strictEqual(r.held, true);
+  assert.ok(E.buildLetter({}, r.flags, r.held).startsWith("The letter is held"));
+  // once the rows are confirmed, the same bill opens the gate
+  const confirmed = E.auditBill(rows, 6000, 0, "02/12/2026", { rowsConfirmed: true });
+  assert.strictEqual(confirmed.held, false);
+  assert.ok(!E.buildLetter({}, confirmed.flags, confirmed.held).startsWith("The letter is held"));
 });
 
 // the knee ceilings are time-limited and this build carries no later order
@@ -1090,6 +1099,22 @@ t("the page ships the Tamil and Devanagari fonts it draws with", () => {
   assert.ok(/Noto Sans Tamil/.test(demo) && /document\.fonts\.load/.test(demo));
   const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
   assert.ok(/DemoBill\.ready/.test(app), "the sample is drawn before the font is loaded");
+});
+
+t("rows that add up are still held until someone checks them against the paper", () => {
+  const stent = mk([["Drug eluting stent", 1, 165000, 165000]]);
+  for (const total of [165000, 0]) {
+    const r = E.auditBill(stent, total, 0, "02/12/2026", { rowsConfirmed: false });
+    assert.strictEqual(r.held, true);
+    const letter = E.buildLetter({}, r.flags, r.held);
+    assert.ok(/^The letter is held/.test(letter) && !/1,65,000|Medical Superintendent/.test(letter));
+  }
+});
+
+t("the letter is written once the rows are confirmed", () => {
+  const r = E.auditBill(mk([["Drug eluting stent", 1, 165000, 165000]]), 165000, 0, "02/12/2026", { rowsConfirmed: true });
+  assert.strictEqual(r.held, false);
+  assert.ok(E.buildLetter({}, r.flags, r.held).includes("1,23,854.67"));
 });
 
 console.log(`\n${pass} passing`);
