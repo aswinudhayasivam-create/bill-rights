@@ -1099,12 +1099,15 @@
       contestable,
       potential,
       limitations,
-      needsRows: flags.some(f => f.needsRows)
+      needsRows: flags.some(f => f.needsRows),
+      // rows that add up can still be misread, so agreeing with the total does
+      // not open the gate. Only a person who checked them against the paper does.
+      held: !rowsConfirmed && (all.length > 0 || sections.length > 0)
     };
   }
 
   /* ---------------- letter ---------------- */
-  function buildLetter(meta, flags) {
+  function buildLetter(meta, flags, unchecked) {
     const m = meta || {};
     // the bill date goes in the subject; the letter itself is dated the day it
     // is written, not the day of the bill
@@ -1115,6 +1118,8 @@
     const held = (flags || []).find(f => f.needsRows);
     if (held)
       return `The letter is held until the rows are checked against the paper.\n\n${held.title}. ${held.detail}\n\nOpen the bill above, check every line against the paper, and add any line that was missed. Then the letter is written from the rows you have confirmed.`;
+    if (unchecked)
+      return "The letter is held until the rows are checked against the paper.\n\nThe rows were read from this bill, and nobody has compared them with it yet. A photo can misread a digit and still add up. Check every row, correct any that is wrong, then confirm the rows. The letter is written from the rows you have confirmed.";
     const high = (flags || []).filter(f => f.level !== "info");
     const info = (flags || []).filter(f => f.level === "info");
     if (!high.length && !info.length) return "Nothing to dispute on this bill. The audit found no charge to question.";

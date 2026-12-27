@@ -276,7 +276,7 @@ function drawAudit() {
   // the letter lists the disputed charges only; paperwork requests are not charges
   const dispute = state.flags.filter(f => f.level !== "info" && f.code !== "Stent details");
   // nothing goes out as a claim until the rows have been checked against the paper
-  $("#exportFile").disabled = !state.flags.length || Boolean(state.needsRows);
+  $("#exportFile").disabled = !state.flags.length || Boolean(state.held);
   renderQuestions();
   renderRowCheck();
 
@@ -289,20 +289,34 @@ function drawAudit() {
     return;
   }
 
-  if (!state.flags.length) {
+  // a line still waiting for an answer has not been checked against its ceiling
+  const waiting = openQuestions().filter(q => q.ask !== "kind" && (!q.line.confirmed || q.line.confirmed === "unsure"));
+  const waitingText = waiting.length
+    ? `${waiting.length} line${waiting.length > 1 ? "s are" : " is"} not checked against a ceiling yet, because the bill does not say which device it is. Answer the question under the bill.`
+    : "";
+
+  if (state.held) {
+    // whether or not the rows add up, nobody has compared them with the paper yet
+    v.className = "verdict held";
+    v.innerHTML = `<p class="label">Held until the rows are checked</p>
+      <p class="amount">Not counted yet</p>
+      <p class="sub">${
+        state.needsRows
+          ? "The rows read from this bill do not match the total printed on it. Check every row against the paper, add any line that was missed, then confirm the rows."
+          : "Check every row against the paper, correct any that was read wrongly, then confirm the rows."
+      } The letter and the contestable total are held until you do.${
+        state.flags.some(f => !f.needsRows) ? " The points below are what the app will raise if the rows are right." : ""
+      }</p>`;
+  } else if (!state.flags.length && waiting.length) {
+    v.className = "verdict held";
+    v.innerHTML = `<p class="label">Not finished</p><p class="amount">Needs your answer</p><p class="sub">${waitingText}</p>`;
+  } else if (!state.flags.length) {
     v.className = "verdict clean";
     v.innerHTML = state.statedTotal
       ? `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
       <p class="sub">The lines add up, nothing repeats, and no line I recognised is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`
       : `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
       <p class="sub">Nothing repeats and no device is above its ceiling. There is no stated total on these lines, so type the total from the paper to check the arithmetic.</p>`;
-  } else if (state.needsRows) {
-    // a row the reader missed looks exactly like a charge with no line, so the
-    // figure is held and the gap is a question to the family
-    v.className = "verdict held";
-    v.innerHTML = `<p class="label">Held until the rows are checked</p>
-      <p class="amount">Not counted yet</p>
-      <p class="sub">The rows read from this bill do not match the total printed on it. Check every row against the paper above, add any line that was missed, then confirm the rows. The letter and the contestable total are held until you do, so nothing is claimed that the bill does not say.</p>`;
   } else if (!state.contestable && state.potential) {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Potentially contestable on this bill</p>
@@ -321,6 +335,8 @@ function drawAudit() {
       state.potential ? `, plus ${E.money(state.potential)} inside a package that may already be paid for` : ""
     }.</p>`;
   }
+
+  if (waitingText && state.flags.length && !state.held) v.insertAdjacentHTML("beforeend", `<p class="sub">${waitingText}</p>`);
 
   const keyOf = f => `${f.code}|${(f.ids || []).join()}`;
   let fresh = 0;
@@ -344,18 +360,24 @@ function drawAudit() {
   limit.hidden = !(state.limitations || []).length;
   limit.textContent = (state.limitations || []).join(" ");
 
-  $("#letter").textContent = E.buildLetter(state.meta, state.flags);
+  $("#letter").textContent =
+    !state.held && !state.flags.length && waiting.length
+      ? "Nothing to write yet. One question about this bill is still open."
+      : E.buildLetter(state.meta, state.flags, state.held);
 }
 
 // The rows the reader produced are shown before anything is claimed about them.
-// This panel appears only when the rows do not reconcile with the bill's own total.
+// It asks for the check on every bill that was read or typed in, and says more when
+// the rows do not reconcile with the bill's own total.
 function renderRowCheck() {
   const box = $("#rowCheck");
   const ask = state.flags.find(f => f.needsRows);
-  box.hidden = !ask;
-  if (!ask) return;
-  $("#rowCheckTitle").textContent = ask.title;
-  $("#rowCheckBody").textContent = ask.detail;
+  box.hidden = !state.held;
+  if (!state.held) return;
+  $("#rowCheckTitle").textContent = ask ? ask.title : "Do these rows match the paper?";
+  $("#rowCheckBody").textContent = ask
+    ? ask.detail
+    : `${state.statedTotal ? "The rows add up to the total on the bill, but a digit can be misread and still add up. " : "No total was read from this bill, so the rows could not be compared with one. "}Check each row against the paper. Nothing is claimed until you confirm.`;
 }
 
 function render() {
