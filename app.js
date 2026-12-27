@@ -222,7 +222,50 @@ function renderTable() {
   $("#statedTotal").value = state.statedTotal ? state.statedTotal : "";
 }
 
+/* ---------------- motion ---------------- */
+// Motion only shows what changed: a figure counts to its new value, and a flag
+// that was not there before unfolds. Correcting a line does not replay it.
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+let shownAmount = 0;
+let shownFlags = new Set();
+let countFrame = 0;
+
+function amountHtml(value) {
+  // a screen reader hears the final figure once, not every step of the count
+  return `<span class="srOnly">${E.money(value)}</span><span aria-hidden="true" data-count>${E.money(value)}</span>`;
+}
+
+function countTo(value) {
+  cancelAnimationFrame(countFrame);
+  const el = $("#verdict [data-count]");
+  const from = shownAmount;
+  shownAmount = el ? value : 0;
+  if (!el || calm.matches || Math.abs(from - value) < 0.005) return;
+  $("#verdict").classList.add("landed");
+  let start = 0;
+  const step = now => {
+    start = start || now;
+    const p = Math.min(1, (now - start) / 900);
+    el.textContent = E.money(p < 1 ? from + (value - from) * (1 - Math.pow(1 - p, 4)) : value);
+    if (p < 1) countFrame = requestAnimationFrame(step);
+  };
+  el.textContent = E.money(from);
+  countFrame = requestAnimationFrame(step);
+  // a tab in the background draws no frames, and must not be left on a wrong figure
+  setTimeout(() => el.isConnected && shownAmount === value && (el.textContent = E.money(value)), 1200);
+}
+
+function lightRows(ids, on) {
+  const rows = $("#linesBody").rows;
+  state.lines.forEach((l, i) => rows[i] && rows[i].classList.toggle("lit", on && ids.includes(l.id)));
+}
+
 function renderAudit() {
+  drawAudit();
+  countTo(state.contestable || state.potential || 0);
+}
+
+function drawAudit() {
   const v = $("#verdict");
   // the letter lists the disputed charges only; paperwork requests are not charges
   const dispute = state.flags.filter(f => f.level !== "info" && f.code !== "Stent details");
@@ -233,6 +276,7 @@ function renderAudit() {
     v.className = "verdict";
     v.innerHTML = `<p class="empty">Load a bill to see what does not add up.</p>`;
     $("#flags").innerHTML = "";
+    shownFlags = new Set();
     $("#letter").textContent = "The dispute letter appears here once there is something to dispute.";
     return;
   }
@@ -247,7 +291,7 @@ function renderAudit() {
   } else if (!state.contestable && state.potential) {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Potentially contestable on this bill</p>
-      <p class="amount">${E.money(state.potential)}</p>
+      <p class="amount">${amountHtml(state.potential)}</p>
       <p class="sub">${dispute.length} charge${dispute.length > 1 ? "s" : ""} to question, none of them a clear overcharge on its own.</p>`;
   } else if (!state.contestable && !state.potential) {
     v.className = "verdict";
@@ -257,21 +301,25 @@ function renderAudit() {
   } else {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Contestable on this bill</p>
-      <p class="amount">${E.money(state.contestable)}</p>
+      <p class="amount">${amountHtml(state.contestable)}</p>
       <p class="sub">${dispute.length} charge${dispute.length > 1 ? "s" : ""} to question${
       state.potential ? `, plus ${E.money(state.potential)} inside a package that may already be paid for` : ""
     }.</p>`;
   }
 
+  const keyOf = f => `${f.code}|${(f.ids || []).join()}`;
+  let fresh = 0;
   $("#flags").innerHTML = state.flags
     .map(
-      f => `<li class="flag ${f.level}">
+      f => `<li class="flag ${f.level}${shownFlags.has(keyOf(f)) ? "" : ` fresh" style="--i:${Math.min(fresh++, 8)}`}" data-ids="${(f.ids || []).join(",")}">
         <h3><span>${escapeHtml(f.title)}</span>${f.money ? `<span class="amt">${E.money(f.money)}</span>` : ""}</h3>
         <p>${escapeHtml(f.detail)}</p>
         <p class="src">${escapeHtml(f.code)} · ${escapeHtml(f.source)}</p>
+        ${(f.ids || []).length ? `<button class="link find">Show on the bill</button>` : ""}
       </li>`
     )
     .join("");
+  shownFlags = new Set(state.flags.map(keyOf));
 
   $("#letter").textContent = E.buildLetter(state.meta, state.flags);
 }
@@ -303,7 +351,7 @@ function adopt(parsed) {
   classifyLines();
   if (narrow) {
     const v = $("#verdict");
-    if (v && v.scrollIntoView) v.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (v && v.scrollIntoView) v.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
   }
 }
 
@@ -419,6 +467,17 @@ function preprocess(blob) {
 const readable = parsed => parsed.lines.length || parsed.sections.length;
 
 async function readBillImage(blob, langs) {
+  const drop = $("#drop");
+  drop.style.setProperty("--sheet", `${drop.offsetHeight}px`);
+  drop.classList.add("reading");
+  try {
+    await readPhoto(blob, langs);
+  } finally {
+    drop.classList.remove("reading");
+  }
+}
+
+async function readPhoto(blob, langs) {
   setStatus("Preparing the photo on this device…");
   try {
     await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
@@ -529,6 +588,21 @@ function wire() {
       else delete l.confirmed;
     }
     render();
+  });
+
+  // pointing at a flag lights its rows on the bill; the button goes to them
+  const idsOf = el => (el?.closest(".flag")?.dataset.ids || "").split(",");
+  $("#flags").addEventListener("mouseover", e => lightRows(idsOf(e.target), true));
+  $("#flags").addEventListener("mouseleave", () => lightRows([], false));
+  $("#flags").addEventListener("click", e => {
+    if (!e.target.closest(".find")) return;
+    const ids = idsOf(e.target);
+    const row = $("#linesBody").rows[state.lines.findIndex(l => ids.includes(l.id))];
+    if (!row) return;
+    lightRows(ids, true);
+    row.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
+    row.querySelector("input")?.focus({ preventScroll: true });
+    setTimeout(() => lightRows([], false), 2600);
   });
 
   $("#exportFile").addEventListener("click", async () => {

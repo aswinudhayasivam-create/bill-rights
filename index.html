@@ -5,10 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bill Rights - read the hospital bill before you pay it</title>
 <meta name="description" content="Audit an itemised Indian hospital bill in the browser: repeated charges, package double-billing and charges above the NPPA ceiling price, with a dispute letter.">
+<meta name="theme-color" content="#0c4a47">
+<link rel="preload" href="fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23111318'/><path d='M8 6h13l4 4v16H8z' fill='%23fff'/><path d='M12 15h9M12 19h9M12 23h5' stroke='%239f1d20' stroke-width='1.6'/></svg>">
 </head>
 <body>
+<div class="ledger" aria-hidden="true"></div>
 
 <header class="topbar">
   <div class="brand">
@@ -19,7 +22,6 @@
     </svg>
     <div class="wordmark">
       <h1 class="name">Bill Rights</h1>
-      <span class="tag">Read the bill before you pay it</span>
     </div>
   </div>
   <span class="chip">
@@ -28,10 +30,15 @@
   </span>
 </header>
 
+<section class="intro">
+  <h2>Read the bill before you pay it</h2>
+  <p>Photograph an itemised hospital bill. Bill Rights checks every line on this device, shows what to question, and writes the letter.</p>
+</section>
+
 <main>
   <section class="panel">
     <div class="panelHead">
-      <span class="step">01</span>
+      <span class="step">1</span>
       <h2>The bill</h2>
     </div>
 
@@ -107,7 +114,7 @@
 
   <section class="panel">
     <div class="panelHead">
-      <span class="step">02</span>
+      <span class="step">2</span>
       <h2>The audit</h2>
     </div>
     <div class="verdict" id="verdict" aria-live="polite">
@@ -116,7 +123,7 @@
     <ul class="flags" id="flags"></ul>
 
     <div class="panelHead sub">
-      <span class="step">03</span>
+      <span class="step">3</span>
       <h2>The letter</h2>
     </div>
     <div class="letterActions">
