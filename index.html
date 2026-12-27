@@ -110,6 +110,15 @@
       <label class="stated">Stated total<input id="statedTotal" inputmode="decimal" placeholder="0"></label>
       <span class="sumOfLines">Lines add up to <b id="lineSum">₹0.00</b></span>
     </div>
+
+    <div class="rowCheck" id="rowCheck" hidden>
+      <h3 id="rowCheckTitle"></h3>
+      <p id="rowCheckBody"></p>
+      <div class="rowCheckActions">
+        <button class="btn primary" id="confirmRows">The rows match the paper</button>
+        <button class="link" id="addMissingRow">A line is missing, let me add it</button>
+      </div>
+    </div>
   </section>
 
   <section class="panel">
@@ -121,6 +130,7 @@
       <p class="empty">Load a bill to see what does not add up.</p>
     </div>
     <ul class="flags" id="flags"></ul>
+    <p class="limitNote" id="limitations" hidden></p>
 
     <div class="panelHead sub">
       <span class="step">3</span>
@@ -153,7 +163,7 @@
   </div>
   <div class="footCol">
     <h3>What it cannot check</h3>
-    <p>Whether a procedure was necessary, room-rent caps set by a state, or consumable rates. Whether a repeated medicine line was really given: each line is taken as a separate dose unless the same numbered row is printed twice. A bill that prints only section totals cannot be audited, so the app asks for the itemised bill. A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.</p>
+    <p>Whether a procedure was necessary, room-rent caps set by a state, or consumable rates. Whether a repeated medicine line was really given: each line is taken as a separate dose unless the same numbered row is printed twice. A bill that prints only section totals cannot be audited, so the app asks for the itemised bill. The knee implant ceilings are in force only to 15 January 2027 (NPPA order S.O. 6222(E) of 13 November 2026) and this build carries no later order, so a bill dated after that is not checked against a knee ceiling. A flag is a question to put to the hospital, not a finding of fraud. For anything unresolved, the National Consumer Helpline is 1915.</p>
   </div>
 </footer>
 

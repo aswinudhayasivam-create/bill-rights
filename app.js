@@ -11,12 +11,18 @@ const state = {
   flags: [],
   contestable: 0,
   sum: 0,
-  potential: 0
+  potential: 0,
+  limitations: [],
+  // the rows are only confirmed once someone has checked them against the paper
+  rowsConfirmed: false
 };
 
 // one way into the audit. What a stent line leaves out is listed after the flags.
 function audit() {
-  const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date, { sections: state.sections });
+  const res = E.auditBill(state.lines, state.statedTotal, state.credits, state.meta.date, {
+    sections: state.sections,
+    rowsConfirmed: state.rowsConfirmed
+  });
   Object.assign(state, res, { flags: [...res.flags, ...res.details] });
 }
 
@@ -269,8 +275,10 @@ function drawAudit() {
   const v = $("#verdict");
   // the letter lists the disputed charges only; paperwork requests are not charges
   const dispute = state.flags.filter(f => f.level !== "info" && f.code !== "Stent details");
-  $("#exportFile").disabled = !state.flags.length;
+  // nothing goes out as a claim until the rows have been checked against the paper
+  $("#exportFile").disabled = !state.flags.length || Boolean(state.needsRows);
   renderQuestions();
+  renderRowCheck();
 
   if (!state.lines.length && !state.sections.length) {
     v.className = "verdict";
@@ -288,6 +296,13 @@ function drawAudit() {
       <p class="sub">The lines add up, nothing repeats, and no line I recognised is billed above its ceiling. Still check the room rate and consumables against the tariff the hospital is required to display.</p>`
       : `<p class="label">Audit result</p><p class="amount">Nothing flagged</p>
       <p class="sub">Nothing repeats and no device is above its ceiling. There is no stated total on these lines, so type the total from the paper to check the arithmetic.</p>`;
+  } else if (state.needsRows) {
+    // a row the reader missed looks exactly like a charge with no line, so the
+    // figure is held and the gap is a question to the family
+    v.className = "verdict held";
+    v.innerHTML = `<p class="label">Held until the rows are checked</p>
+      <p class="amount">Not counted yet</p>
+      <p class="sub">The rows read from this bill do not match the total printed on it. Check every row against the paper above, add any line that was missed, then confirm the rows. The letter and the contestable total are held until you do, so nothing is claimed that the bill does not say.</p>`;
   } else if (!state.contestable && state.potential) {
     v.className = "verdict";
     v.innerHTML = `<p class="label">Potentially contestable on this bill</p>
@@ -309,7 +324,10 @@ function drawAudit() {
 
   const keyOf = f => `${f.code}|${(f.ids || []).join()}`;
   let fresh = 0;
+  // the unread-row question is asked once, in the panel above the audit, so it is
+  // not repeated in the list
   $("#flags").innerHTML = state.flags
+    .filter(f => !f.needsRows)
     .map(
       f => `<li class="flag ${f.level}${shownFlags.has(keyOf(f)) ? "" : ` fresh" style="--i:${Math.min(fresh++, 8)}`}" data-ids="${(f.ids || []).join(",")}">
         <h3><span>${escapeHtml(f.title)}</span>${f.money ? `<span class="amt">${E.money(f.money)}</span>` : ""}</h3>
@@ -321,7 +339,23 @@ function drawAudit() {
     .join("");
   shownFlags = new Set(state.flags.map(keyOf));
 
+  // the time limit on the knee ceilings, said out loud rather than failing quietly
+  const limit = $("#limitations");
+  limit.hidden = !(state.limitations || []).length;
+  limit.textContent = (state.limitations || []).join(" ");
+
   $("#letter").textContent = E.buildLetter(state.meta, state.flags);
+}
+
+// The rows the reader produced are shown before anything is claimed about them.
+// This panel appears only when the rows do not reconcile with the bill's own total.
+function renderRowCheck() {
+  const box = $("#rowCheck");
+  const ask = state.flags.find(f => f.needsRows);
+  box.hidden = !ask;
+  if (!ask) return;
+  $("#rowCheckTitle").textContent = ask.title;
+  $("#rowCheckBody").textContent = ask.detail;
 }
 
 function render() {
@@ -343,6 +377,9 @@ function adopt(parsed) {
   state.sections = parsed.sections || [];
   state.statedTotal = parsed.statedTotal || 0;
   state.credits = parsed.credits || 0;
+  // a bill read from a photo or pasted in has not been checked against the
+  // paper yet, so nothing is claimed from it until the family confirms the rows
+  state.rowsConfirmed = false;
   // a parsed header replaces the old one, but a field the user typed is kept
   const fresh = Object.fromEntries(Object.entries(parsed.meta || {}).filter(([, v]) => v));
   state.meta = { hospital: "", patient: "", billNo: "", date: "", ...fresh, ...(state.metaTyped || {}) };
@@ -403,6 +440,9 @@ function loadSample(s) {
   state.statedTotal = s.statedTotal;
   state.credits = 0;
   state.sections = [];
+  // a sample is our own fixture, complete as written, so its rows are taken as
+  // given; anything read or edited is not
+  state.rowsConfirmed = true;
   state.lines = s.lines.map(([name, qty, rate, amount]) => ({ id: nextId(), name, qty, rate, amount, hasQty: true }));
   syncMetaInputs();
   render();
@@ -566,9 +606,12 @@ function wire() {
   $("#sampleA").addEventListener("click", () => loadSample(SAMPLE_A));
   $("#sampleB").addEventListener("click", () => loadSample(SAMPLE_B));
 
-  const samplePhoto = (lang, langs) => () => {
+  const samplePhoto = (lang, langs) => async () => {
     if (!window.DemoBill) return;
     setStatus("Drawing a sample bill photo…");
+    // the Tamil and Hindi samples are drawn from the fonts the page ships, so
+    // they are loaded before the canvas is painted
+    if (window.DemoBill.ready) await window.DemoBill.ready();
     const canvas = document.createElement("canvas");
     window.DemoBill.draw(canvas, lang);
     $("#billLang").value = langs;
@@ -609,6 +652,9 @@ function wire() {
     const button = $("#exportFile");
     button.disabled = true;
     try {
+      // the file is drawn on a canvas, so the Tamil and Hindi fonts have to be
+      // loaded before the page is painted
+      if (window.DemoBill && window.DemoBill.ready) await window.DemoBill.ready();
       const pdf = await window.ComplaintFile.toPdf(E.buildDossier(state));
       const a = document.createElement("a");
       a.href = URL.createObjectURL(pdf);
@@ -636,6 +682,9 @@ function wire() {
     if (Number.isNaN(i) || !k) return;
     const l = state.lines[i];
     if (!l) return;
+    // a row changed by hand is no longer the row that was read, so it has to be
+    // checked again before anything is claimed from it
+    state.rowsConfirmed = false;
     if (k === "name") {
       // an answer given for the old name does not carry over to a new one
       l.name = e.target.value;
@@ -643,8 +692,7 @@ function wire() {
       delete l.ask;
       delete l.hint;
       queueClassify();
-    }
-    else {
+    } else {
       l[k] = E.num(e.target.value);
       // a line typed by hand follows its own qty and rate; a line read off a
       // paper bill keeps the amount that was printed, so a corrected qty or rate
@@ -672,11 +720,28 @@ function wire() {
     const del = e.target.closest("[data-del]")?.dataset.del;
     if (del === undefined) return;
     state.lines.splice(Number(del), 1);
+    // removing a row is how a missed line looks, so the rows go back to unchecked
+    state.rowsConfirmed = false;
     render();
   });
 
   $("#addLine").addEventListener("click", () => {
     state.lines.push({ id: nextId(), name: "", qty: 1, rate: 0, amount: 0, hasQty: true, manual: true });
+    state.rowsConfirmed = false;
+    render();
+    const inputs = document.querySelectorAll('#linesBody input[data-k="name"]');
+    inputs[inputs.length - 1]?.focus();
+  });
+
+  $("#confirmRows").addEventListener("click", () => {
+    state.rowsConfirmed = true;
+    render();
+    $("#verdict")?.scrollIntoView({ block: "center", behavior: calm.matches ? "auto" : "smooth" });
+  });
+
+  $("#addMissingRow").addEventListener("click", () => {
+    state.lines.push({ id: nextId(), name: "", qty: 1, rate: 0, amount: 0, hasQty: true, manual: true });
+    state.rowsConfirmed = false;
     render();
     const inputs = document.querySelectorAll('#linesBody input[data-k="name"]');
     inputs[inputs.length - 1]?.focus();
@@ -684,6 +749,7 @@ function wire() {
 
   $("#statedTotal").addEventListener("input", e => {
     state.statedTotal = E.num(e.target.value);
+    state.rowsConfirmed = false;
     audit();
     $("#lineSum").textContent = E.money(state.sum || 0);
     renderAudit();

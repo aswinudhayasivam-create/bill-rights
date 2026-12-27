@@ -2,6 +2,11 @@
    fonts/OFL.txt). Served from here, so no font server sees the visit. */
 @font-face{font-family:"Anek Latin";src:url(fonts/anek-latin.woff2) format("woff2");font-weight:100 800;font-display:swap}
 @font-face{font-family:"Anek Latin";src:url(fonts/anek-rupee.woff2) format("woff2");font-weight:100 800;font-display:swap;unicode-range:U+20B9}
+/* Tamil and Devanagari are not in Anek Latin, and a device that has no font for
+   them draws empty boxes. Noto Sans Tamil and Noto Sans Devanagari are SIL Open
+   Font License, served from here, and downloaded only when a bill uses them. */
+@font-face{font-family:"Noto Sans Tamil";src:url(fonts/noto-tamil.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0964-0965,U+0B82-0BFA,U+200C-200D,U+20B9,U+25CC}
+@font-face{font-family:"Noto Sans Devanagari";src:url(fonts/noto-devanagari.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0900-097F,U+1CD0-1CF4,U+1CF7-1CF9,U+200C-200D,U+20A8,U+20B9,U+20F0,U+25CC,U+A830-A839,U+A8E0-A8FF,U+11B00-11B0A}
 
 :root{
   --bg:#dce8e6;
@@ -20,8 +25,8 @@
   --ok:#0f5a45;
   --ok-soft:#e8f4ef;
   --warn:#744c00;
-  --sans:"Anek Latin",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans",Arial,sans-serif;
-  --serif:Georgia,"Iowan Old Style","Times New Roman",serif;
+  --sans:"Anek Latin","Noto Sans Tamil","Noto Sans Devanagari",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans",Arial,sans-serif;
+  --serif:"Noto Sans Tamil","Noto Sans Devanagari",Georgia,"Iowan Old Style","Times New Roman",serif;
   --radius:14px;
   --ease:cubic-bezier(.2,.75,.25,1);
 }
@@ -228,6 +233,22 @@ select:focus{outline:none;border-color:var(--theatre);box-shadow:0 0 0 2px rgba(
 .sumOfLines{font-size:14px;color:var(--muted);text-align:right}
 .sumOfLines b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:650;font-size:15px}
 
+/* rows the reader produced, before anything is claimed from them */
+.rowCheck{
+  margin-top:18px;padding:16px 18px;border-radius:10px;
+  background:#fdf6e6;border:1px solid #e8d9a8;
+}
+.rowCheck h3{font-size:15px;font-weight:650;color:#5d4300;line-height:1.4}
+.rowCheck p{margin-top:7px;font-size:14px;line-height:1.6;color:#4a3a10}
+.rowCheckActions{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:13px}
+.rowCheckActions .link{font-size:14px}
+
+/* a stated limit on what this build can check */
+.limitNote{
+  margin-top:14px;padding:11px 14px;border-left:3px solid #b07d16;border-radius:0 8px 8px 0;
+  background:#fdf8ec;font-size:14px;line-height:1.55;color:#5a4712;
+}
+
 /* verdict: the one loud thing on the page */
 .verdict{
   position:relative;overflow:hidden;border-radius:10px;padding:22px 24px;
@@ -244,6 +265,11 @@ select:focus{outline:none;border-color:var(--theatre);box-shadow:0 0 0 2px rgba(
 .verdict.clean{background:var(--ok-soft);border:1px solid #b5d6ca}
 .verdict.clean .amount{color:var(--ok);font-size:34px}
 .verdict.clean .label{color:var(--ok)}
+/* held: the rows are not checked yet, so no figure is claimed */
+.verdict.held{background:#fdf6e6;border:1px solid #e8d9a8}
+.verdict.held .label{color:#6b4d00}
+.verdict.held .amount{color:#6b4d00;font-size:34px}
+.verdict.held .sub{color:#4a3a10}
 .verdict.clean .sub{color:var(--ink-2)}
 /* light crosses the glass once when a new figure lands */
 .verdict.landed::after{

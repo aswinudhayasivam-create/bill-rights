@@ -37,7 +37,32 @@
   // does not apply to its price
   const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b|ptca|angioplasty|cabg|bypass|balloon|bundle|replacement)/i;
 
-  const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|renal|hepatic|vascular|peripheral|aortic|carotid|iliac|airway|enteral|prostat|self[\s-]?expand|non[\s-]?vascular|hip\b|thr\b|shoulder|ankle|elbow|wrist)/i;
+  // "vascular" alone is not a site: Abbott Vascular and Vascular Concepts are
+  // makers of coronary stents, and "bioresorbable vascular scaffold" is NPPA's
+  // own name for a coronary stent. The sites below are the ones a coronary
+  // ceiling must not be put on.
+  const OTHER_SITE_RE = /(biliary|ureter|urethr|oesophag|esophag|bronch|trache|duoden|colonic|intestinal|renal|hepatic|peripheral|aortic|carotid|iliac|airway|enteral|prostat|self[\s-]?expand|non[\s-]?vascular|hip\b|thr\b|shoulder|ankle|elbow|wrist)/i;
+
+  /* ---------------- is this line the stent itself? ---------------- */
+  // A stent line is checked before the procedure filter, because "PTCA stent"
+  // and "angioplasty stent - drug eluting" are the stent, while "PTCA with a
+  // drug eluting stent" bills the procedure that used one.
+  const STENT_WORD_RE = /\bstents?\b/i;
+  const SCAFFOLD_RE = /\bscaffold\b/i;
+  // the stent is included in something else, so the line is not its price
+  const STENT_INCLUDED_RE = /\b(with|including|incl\.?|plus|along\s*with)\b[^|]{0,48}\bstents?\b/i;
+  // a service: the stent is named, the charge is for putting it in
+  const STENT_SERVICE_RE = /(implantation|implant\s*charges|procedure|surgery|package|bundle|insertion|deployment|stenting|\bfee\b)/i;
+
+  function stentLine(name) {
+    const s = String(name || "");
+    if (OTHER_SITE_RE.test(s)) return false;
+    if (/\bcovered\b|\bgraft\b|\bballoon\b/i.test(s)) return false;
+    if (!STENT_WORD_RE.test(s) && !SCAFFOLD_RE.test(s)) return false;
+    if (STENT_INCLUDED_RE.test(s)) return false;
+    if (STENT_SERVICE_RE.test(s)) return false;
+    return true;
+  }
 
   // parts, tools and other work around a knee that are not one of NPPA's components
   const NOT_KNEE_PART_RE = /(nail|plate|screw|wire|brace|immobili|x-?ray|\bmri\b|\bct\b|scan|fractur|fixation|tunnel|hinge|augment|wedge|\bstem|block|cement|spacer|\btrial|drill|\bsaw|extension|tendon|ligament|osteotomy|\bset\b|system)/i;
@@ -127,9 +152,21 @@
         }
       }
     }
+    // A bioresorbable vascular scaffold is NPPA's own name for a coronary stent
+    // of the drug eluting row, and a bill may print it without the word stent
+    if (SCAFFOLD_RE.test(name) && !/covered|graft/i.test(name)) {
+      const des = caps().find(c => c.key === "des");
+      if (des)
+        return {
+          ...des,
+          note: "A bioresorbable vascular scaffold is a coronary stent of the drug eluting row, so that ceiling applies."
+        };
+    }
     // A coronary stent with no type printed. The drug-eluting ceiling is the
     // higher of the two, so a price above it is too high whichever type it is.
-    if (t.includes("stent") && /coronary|cardiac/i.test(name) && !/covered|graft/i.test(name)) {
+    // PTCA and angioplasty name the coronary artery work, so a line that says
+    // only "PTCA stent" is still a coronary stent with the type left out.
+    if (t.includes("stent") && /coronary|cardiac|\bptca\b|angioplasty/i.test(name) && !/covered|graft/i.test(name)) {
       const des = caps().find(c => c.key === "des");
       if (des) {
         return {
@@ -175,7 +212,7 @@
   }
 
   // Lines whose own wording leaves the rule short of an answer
-  const saysStent = name => /\bstents?\b/i.test(name) && !OTHER_SITE_RE.test(name) && !/covered|graft/i.test(name);
+  const saysStent = stentLine;
   const saysKneeDevice = name => KNEE_RE.test(name) && /(system|implant|prosthe|component|\bset\b)/i.test(name) && !/(brace|immobili|x-?ray)/i.test(name);
 
   // What a person has to be asked about this line before a rule can use it:
@@ -183,6 +220,12 @@
   function unclear(l, kneeBill) {
     const name = l.name || "";
     if (!name.trim() || l.tax) return null;
+    // a stent line is asked about before the procedure filter, so "PTCA stent"
+    // with no type printed still asks which stent it is
+    if (stentLine(name)) {
+      const cap = findCap(name, kneeBill);
+      return !cap || cap.key === "stent_untyped" ? "stent" : null;
+    }
     if (!NOT_DEVICE_RE.test(name)) {
       const cap = findCap(name, kneeBill);
       if (cap && cap.key === "stent_untyped") return "stent";
@@ -198,20 +241,28 @@
   // maker is printed, never to decide which ceiling applies.
   const STENT_BRAND_RE = /\b(xience|promus|synergy|resolute|onyx|endeavor|ultimaster|orsiro|supraflex|biomime|tetriflex|tetrilimus|evermine|meres|yukon|biofreedom|biomatrix|nobori|coroflex|cre8|firehawk|abluminus|mistent|absorb|taxus|cypher|multi[\s-]?link|integrity|driver|rebel|liberte|veriflex|pro[\s-]?kinetic|omega|tsunami|kaname|combo)\b/i;
   const STENT_MAKER_RE = /\b(abbott|boston\s*scientific|medtronic|terumo|biotronik|meril|sahajanand|smt|translumina|biosensors|b\.?\s*braun|concept\s*medical|relisys|vascular\s*concepts|opto\s*circuits|eurocor|alvimedica|micro\s*port|envision\s*scientific|cordis|kaneka|lepu)\b/i;
+  // a line whose words are only a stent maker's name is not called a stent on
+  // that alone: the app asks, and only a price above the ceiling raises it
+  const stentMaker = name => STENT_MAKER_RE.test(String(name || "")) && !stentLine(name);
   const STENT_WORDS = new Set(
     ("coronary cardiac stent stents drug eluting coated des bms bare metal metallic bioresorbable vascular scaffold system size mm with and the for " +
       "sirolimus everolimus zotarolimus biolimus paclitaxel cobalt chromium platinum steel polymer free artery left right anterior descending " +
       "circumflex lad lcx rca main implant device charge charges cost price qty nos unit units hsn sac code non number batch lot type brand name " +
+      "angioplasty ptca pci stenting implantation procedure insertion deployment " +
       "manufacturer manufactured maker make mfr mfg mfd importer imported exp expiry date gst inr rs not mentioned available nil").split(" ")
   );
 
   const isCoronaryStent = (l, kneeBill) => {
     const name = l.name || "";
-    if (NOT_DEVICE_RE.test(name) || OTHER_SITE_RE.test(name)) return false;
     if (STENT_ANSWERS[l.confirmed]) return true;
     if (given(l)) return false;
-    const cap = findCap(name, kneeBill);
-    if (cap && /^(des|bms|stent_untyped)$/.test(cap.key)) return true;
+    // the stent path runs first: "PTCA stent (DES)" is the stent, and the words
+    // that make a line a procedure are already handled by stentLine
+    if (stentLine(name)) {
+      const cap = findCap(name, kneeBill);
+      return !cap || /^(des|bms|stent_untyped)$/.test(cap.key) || STENT_BRAND_RE.test(name);
+    }
+    if (NOT_DEVICE_RE.test(name) || OTHER_SITE_RE.test(name)) return false;
     return saysStent(name) && STENT_BRAND_RE.test(name);
   };
 
@@ -672,6 +723,10 @@
 
   function auditBill(inputLines, statedTotal, credits, billDate, summary) {
     const sections = (summary && summary.sections) || [];
+    // the caller says whether the rows were checked against the paper. Until it
+    // does, a bill whose rows do not reconcile is a question, not an accusation:
+    // a row missed by the reader looks exactly like a charge with no line.
+    const rowsConfirmed = !(summary && summary.rowsConfirmed === false);
     const day = billDay(billDate) || new Date().toISOString().slice(0, 10);
     const all = (inputLines || []).filter(l => (Number(l.amount) || 0) !== 0 || l.name);
     const lines = all.filter(l => !l.tax);
@@ -699,18 +754,41 @@
       const base = options.reduce((a, n) => (Math.abs(statedTotal - n) < Math.abs(statedTotal - a) ? n : a));
       const diff = statedTotal - base;
       const what = !lines.length ? "section totals" : withSections.includes(base) && !fromLines.includes(base) ? "itemised lines and section totals" : "itemised lines";
-      flags.push({
-        level: "high",
-        code: "Arithmetic",
-        title: lines.length ? "The lines do not add up to the stated total" : "The section totals do not add up to the stated total",
-        detail:
-          `The ${what} add up to ${money(base)}, but the bill states ${money(statedTotal)}. ` +
-          (diff > 0
-            ? `${money(diff)} is charged with no line to explain it.`
-            : `The total is ${money(Math.abs(diff))} lower than the lines, so check what was removed.`),
-        money: diff > 0 ? diff : 0,
-        source: "Arithmetic check on the bill's own numbers"
-      });
+      if (!rowsConfirmed) {
+        // the rows have not been checked against the paper, so the gap is asked
+        // about instead of being written into the letter as a charge
+        flags.push({
+          level: "info",
+          code: "Unread row",
+          needsRows: true,
+          title:
+            diff > 0
+              ? `The rows read from this bill are ${money(diff)} short of its total`
+              : `The rows read from this bill are ${money(Math.abs(diff))} more than its total`,
+          detail:
+            `The ${what} add up to ${money(base)}, but the bill states ${money(statedTotal)}. ` +
+            (diff > 0
+              ? `${money(diff)} is not on any row read from this bill. A photo can miss a line, and a line the reader missed looks the same as a charge with no line behind it. `
+              : `The bill states ${money(Math.abs(diff))} less than the rows, so something was taken off that is not on the rows. `) +
+            `Check the paper against the rows above: add the line if it is there, and correct it if it was read wrongly. If the paper has no such line, that is a question to put to the hospital. Nothing is claimed about this amount until you confirm the rows match the paper.`,
+          money: 0,
+          source: "Arithmetic check on the bill's own numbers",
+          ids: []
+        });
+      } else {
+        flags.push({
+          level: "high",
+          code: "Arithmetic",
+          title: lines.length ? "The lines do not add up to the stated total" : "The section totals do not add up to the stated total",
+          detail:
+            `The ${what} add up to ${money(base)}, but the bill states ${money(statedTotal)}. ` +
+            (diff > 0
+              ? `${money(diff)} is charged with no line to explain it.`
+              : `The total is ${money(Math.abs(diff))} lower than the lines, so check what was removed.`),
+          money: diff > 0 ? diff : 0,
+          source: "Arithmetic check on the bill's own numbers"
+        });
+      }
     }
     if ((bare.length && !linesExplain) || (!lines.length && statedTotal > 0)) {
       flags.push({
@@ -815,8 +893,13 @@
     );
     for (const l of lines) {
       if (repeatIds.has(l.id)) continue;
-      if (NOT_DEVICE_RE.test(l.name)) continue;
+      // a line that names a stent is checked even when it also says PTCA or
+      // angioplasty: those words name the work, and the stent is still a device
+      const stent = stentLine(l.name);
+      if (!stent && NOT_DEVICE_RE.test(l.name)) continue;
       const cap = capFor(l, kneeBill);
+      const gstPct = (G.PRICE_CAPS && G.PRICE_CAPS.gstPct) || 0;
+      const perUnit0 = (Number(l.amount) || 0) / (Number(l.qty) || 1);
       // a brand name ("Xience Alpine stent") does not say which ceiling applies, so
       // the app asks which stent it is instead of putting money on a guess. The
       // wording on the line raises this question, never the model's reading.
@@ -832,6 +915,25 @@
             source: "NPPA coronary stent ceilings, S.O. 1587(E) of 25 March 2026",
             ids: [l.id]
           });
+        } else if (!given(l) && stentMaker(l.name)) {
+          // a line that only names a maker: the price alone cannot say the line
+          // is a stent, so the app asks instead of asserting a ceiling
+          const des = caps().find(c => c.key === "des");
+          if (des && perUnit0 > des.cap * (1 + gstPct / 100) * 1.0001)
+            flags.push({
+              level: "info",
+              code: "Ceiling category",
+              title: `Is “${l.name}” a coronary stent?`,
+              detail:
+                `“${l.name}” is the name of a company that makes coronary stents, and ${money(
+                  perUnit0
+                )} is above the drug eluting ceiling of ${money(
+                  des.cap
+                )} plus GST, which is the highest of the two stent ceilings. If this line is a stent, the ceiling applies to it. Ask for the sticker, the invoice and the batch number, and what the device is.`,
+              money: 0,
+              source: "NPPA coronary stent ceilings, S.O. 1587(E) of 25 March 2026",
+              ids: [l.id]
+            });
         }
         if ((!given(l) || given(l) === "knee:whole") && saysKneeDevice(l.name)) {
           flags.push({
@@ -848,8 +950,7 @@
         continue;
       }
       const qty = Number(l.qty) || 1;
-      const perUnit = (Number(l.amount) || 0) / qty;
-      const gstPct = (G.PRICE_CAPS && G.PRICE_CAPS.gstPct) || 0;
+      const perUnit = perUnit0;
       // the ceiling is exclusive of GST, so a bill that adds GST on the capped
       // price is not over the ceiling
       const capWithTax = cap.cap * (1 + gstPct / 100);
@@ -976,7 +1077,30 @@
     // `details` is kept beside the flags: a detail missing from a stent line is a
     // billing requirement not met, not a charge in dispute
     const details = stentDetailFlags(lines, kneeBill);
-    return { flags, details, sum: net, grossSum: sum, tax, credits: owed, contestable, potential };
+    // the knee ceilings in this build are time-limited and there is no way to
+    // fetch a later order, so the limit is stated instead of failing quietly
+    const kneeTable = G.PRICE_CAPS && G.PRICE_CAPS.knee;
+    const limitations = [];
+    if (kneeTable && kneeTable.validUntil && lines.some(l => KNEE_RE.test(l.name || ""))) {
+      const until = kneeTable.validUntil.split("-").reverse().join("/");
+      limitations.push(
+        day > kneeTable.validUntil
+          ? `The knee implant ceilings held by this build ran to ${until} (${kneeTable.source}). This bill is dated after that and the build holds no later order, so no knee ceiling was applied to it. Check NPPA's current order before questioning a knee implant price.`
+          : `The knee implant ceilings held by this build run to ${until} (${kneeTable.source}), and a bill dated after that is not checked against them.`
+      );
+    }
+    return {
+      flags,
+      details,
+      sum: net,
+      grossSum: sum,
+      tax,
+      credits: owed,
+      contestable,
+      potential,
+      limitations,
+      needsRows: flags.some(f => f.needsRows)
+    };
   }
 
   /* ---------------- letter ---------------- */
@@ -985,6 +1109,12 @@
     // the bill date goes in the subject; the letter itself is dated the day it
     // is written, not the day of the bill
     const today = new Date().toLocaleDateString("en-GB");
+    // a bill whose rows have not been checked against the paper cannot be
+    // written about: a row the reader missed would be claimed as a charge with
+    // no line, which is the family's word against the hospital's
+    const held = (flags || []).find(f => f.needsRows);
+    if (held)
+      return `The letter is held until the rows are checked against the paper.\n\n${held.title}. ${held.detail}\n\nOpen the bill above, check every line against the paper, and add any line that was missed. Then the letter is written from the rows you have confirmed.`;
     const high = (flags || []).filter(f => f.level !== "info");
     const info = (flags || []).filter(f => f.level === "info");
     if (!high.length && !info.length) return "Nothing to dispute on this bill. The audit found no charge to question.";

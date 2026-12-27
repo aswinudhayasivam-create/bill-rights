@@ -34,6 +34,24 @@
     }
   };
 
+  // Tamil and Devanagari are drawn from the fonts the page ships. A canvas uses
+  // whatever the browser has loaded, so the font is asked for by name first, or
+  // the sample comes out in empty boxes on a device with no Tamil font.
+  const FONT_LOADS = [
+    '400 21px "Noto Sans Tamil"',
+    '700 40px "Noto Sans Tamil"',
+    '400 21px "Noto Sans Devanagari"',
+    '700 40px "Noto Sans Devanagari"'
+  ];
+  const SAMPLE_TEXT = "அறை வாடகை ஸ்டென்ட் कमरा किराया स्टेंट";
+
+  function ready() {
+    if (typeof document === "undefined" || !document.fonts) return Promise.resolve();
+    return Promise.all(FONT_LOADS.map(f => document.fonts.load(f, SAMPLE_TEXT).catch(() => null)))
+      .then(() => document.fonts.ready)
+      .catch(() => null);
+  }
+
   function draw(canvas, lang) {
     const L = WORDS[lang] || WORDS.en;
     const rows = NAMES[lang] ? ROWS.map((r, i) => [NAMES[lang][i], ...r.slice(1)]) : ROWS;
@@ -52,9 +70,9 @@
     c.strokeRect(28, 28, W - 56, H - 56);
 
     c.fillStyle = "#14161a";
-    c.font = "bold 40px Georgia, serif";
+    c.font = "bold 40px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Georgia, serif";
     c.fillText(L.hospital, 72, 118);
-    c.font = "20px Helvetica, Arial, sans-serif";
+    c.font = "20px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillStyle = "#3d3f44";
     c.fillText("12 Anna Salai, Chennai 600002  ·  Ph 044 4000 1234  ·  GSTIN 33AABCS1429P1ZV", 72, 152);
 
@@ -66,10 +84,10 @@
     c.stroke();
 
     c.fillStyle = "#14161a";
-    c.font = "bold 26px Helvetica, Arial, sans-serif";
+    c.font = "bold 26px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillText("FINAL BILL - ITEMISED STATEMENT", 72, 222);
 
-    c.font = "20px Helvetica, Arial, sans-serif";
+    c.font = "20px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillStyle = "#3d3f44";
     c.fillText(`${L.billNo}: SMH/2026/118342`, 72, 262);
     c.fillText(`${L.date}: 02/12/2026`, 560, 262);
@@ -83,7 +101,7 @@
     c.fillStyle = "#efeade";
     c.fillRect(left, top, right - left, rowH);
     c.fillStyle = "#14161a";
-    c.font = "bold 19px Helvetica, Arial, sans-serif";
+    c.font = "bold 19px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillText(L.heads[0], colCharge, top + 34);
     c.fillText(L.heads[1], colQty, top + 34);
     c.textAlign = "right";
@@ -91,7 +109,7 @@
     c.fillText(L.heads[3], colAmt, top + 34);
     c.textAlign = "left";
 
-    c.font = "21px Helvetica, Arial, sans-serif";
+    c.font = "21px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     rows.forEach((r, i) => {
       const y = top + rowH * (i + 1);
       if (i % 2 === 1) {
@@ -115,19 +133,19 @@
     c.lineTo(right, totalY);
     c.stroke();
 
-    c.font = "bold 24px Helvetica, Arial, sans-serif";
+    c.font = "bold 24px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillText(L.total, colCharge, totalY + 44);
     c.textAlign = "right";
     c.fillText("2,89,350.00", colAmt, totalY + 44);
     c.textAlign = "left";
 
-    c.font = "19px Helvetica, Arial, sans-serif";
+    c.font = "19px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillStyle = "#3d3f44";
     if (english) c.fillText("Amount in words: Rupees Two Lakh Eighty Nine Thousand Three Hundred Fifty Only", 72, totalY + 96);
     if (english) c.fillText("Payment by UPI or card at the billing counter. Please retain this bill for insurance claims.", 72, totalY + 130);
 
     c.fillStyle = "#8a8580";
-    c.font = "17px Helvetica, Arial, sans-serif";
+    c.font = "17px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillText("SAMPLE DOCUMENT - fictional hospital, fictional patient, created for testing a bill reader.", 72, H - 60);
 
     // a little paper texture and skew so it reads like a phone photo
@@ -139,5 +157,5 @@
     c.globalAlpha = 1;
   }
 
-  G.DemoBill = { draw };
+  G.DemoBill = { draw, ready };
 })(typeof window !== "undefined" ? window : globalThis);
