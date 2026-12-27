@@ -949,4 +949,147 @@ t("no file in the app has a way to send the bill anywhere", () => {
   }
 });
 
+/* ---------------- the three defects the review found ---------------- */
+// DEFECT 1: the ceiling check vanished on ordinary wording, because a procedure
+// word or the word "vascular" took the line out before the stent path ran.
+const ceiling = (name, amount) => E.auditBill(mk([[name, 1, amount, amount]]), amount).flags.find(f => f.code === "Ceiling price");
+const anyStentFlag = (name, amount) => E.auditBill(mk([[name, 1, amount, amount]]), amount).flags.filter(f => /^Ceiling/.test(f.code));
+
+t("the stent ceiling holds on the wordings a hospital actually prints", () => {
+  const wordings = [
+    "Coronary stent - Abbott Vascular Xience Pro (DES)",
+    "PTCA stent (DES)",
+    "Angioplasty stent - drug eluting",
+    "Bioresorbable Vascular Scaffold",
+    "Bioresorbable vascular scaffold (BVS)",
+    "Coronary stent DES Abbott Vascular Xience Pro",
+    "Drug eluting stent"
+  ];
+  for (const n of wordings) {
+    const f = ceiling(n, 175000);
+    assert.ok(f, `${n} must be flagged`);
+    assert.strictEqual(f.cap, 39186.03, n);
+    assert.strictEqual(Math.round(f.money), 133855, n);
+  }
+});
+
+t("a bare metal wording still gets the bare metal ceiling", () => {
+  for (const n of ["PTCA stent (BMS)", "Angioplasty stent bare metal", "Coronary stent - Abbott Vascular Multi-Link Vision BMS"]) {
+    const f = ceiling(n, 60000);
+    assert.ok(f, n);
+    assert.strictEqual(f.cap, 10762.15, n);
+  }
+});
+
+t("a stent line with no type printed is asked about, not passed over", () => {
+  const r = E.auditBill(mk([["PTCA stent", 1, 175000, 175000]]), 175000);
+  const f = r.flags.find(x => x.code === "Ceiling price");
+  assert.ok(f, "a PTCA stent with no type is priced against the higher ceiling");
+  assert.strictEqual(f.capKey, "stent_untyped");
+  assert.strictEqual(E.unclear({ name: "PTCA stent" }), "stent");
+});
+
+t("a line that only names a stent maker is asked about, not called a stent", () => {
+  const r = E.auditBill(mk([["Vascular Concepts", 1, 165000, 165000]]), 165000);
+  assert.strictEqual(r.flags.filter(f => f.code === "Ceiling price").length, 0);
+  const q = r.flags.find(f => /coronary stent\?$/.test(f.title));
+  assert.ok(q, "a maker's name above the ceiling is a question");
+  assert.strictEqual(q.level, "info");
+  assert.strictEqual(q.money, 0);
+  // the same name under the ceiling raises nothing at all
+  assert.strictEqual(E.auditBill(mk([["Vascular Concepts", 1, 30000, 30000]]), 30000).flags.filter(f => /coronary stent\?$/.test(f.title)).length, 0);
+});
+
+t("peripheral and non-coronary stents stay out of the coronary ceiling", () => {
+  for (const n of [
+    "Peripheral vascular stent",
+    "Biliary stent",
+    "Non-vascular stent",
+    "Iliac stent drug eluting",
+    "Self expanding metal stent",
+    "Aortic stent graft",
+    "Oesophageal stent",
+    "Tracheobronchial stent"
+  ])
+    assert.strictEqual(ceiling(n, 175000), undefined, n);
+});
+
+t("a procedure that uses a stent is still a procedure", () => {
+  for (const n of ["PTCA with drug eluting stent", "Angioplasty with stenting", "Stent implantation charges", "Drug eluting balloon for stent restenosis", "Stent graft"])
+    assert.strictEqual(ceiling(n, 185000), undefined, n);
+});
+
+t("the stent details check now reaches those wordings too", () => {
+  for (const n of ["PTCA stent (DES)", "Angioplasty stent - drug eluting", "Bioresorbable Vascular Scaffold"])
+    assert.strictEqual(E.auditBill(mk([[n, 1, 40000, 40000]]), 40000).details.length, 1, n);
+  // a procedure line is still left alone
+  for (const n of ["PTCA with drug eluting stent", "Stent implantation charges"])
+    assert.strictEqual(E.auditBill(mk([[n, 1, 40000, 40000]]), 40000).details.length, 0, n);
+});
+
+// DEFECT 3: nothing gated the letter, so a row the reader missed was written
+// into it as "charged with no line".
+const MISSING = A.filter(l => !/Pharmacy/.test(l.name));
+
+t("a row that was not read is a question, not a charge in the letter", () => {
+  const r = E.auditBill(MISSING, 289350, 0, "02/12/2026", { rowsConfirmed: false });
+  assert.strictEqual(r.needsRows, true);
+  assert.strictEqual(r.flags.filter(f => f.code === "Arithmetic").length, 0, "no assertion is made about the gap");
+  const q = r.flags.find(f => f.needsRows);
+  assert.ok(q, "the gap is asked about");
+  assert.strictEqual(q.level, "info");
+  assert.strictEqual(q.money, 0);
+  assert.ok(/23,450/.test(q.detail));
+  // and it is not in the contestable total
+  assert.strictEqual(Math.round(r.contestable), 126255);
+  const letter = E.buildLetter({}, r.flags);
+  assert.ok(!/charged with no line/.test(letter), "the letter must not claim a charge with no line");
+  assert.ok(/^The letter is held/.test(letter));
+});
+
+t("once the rows are confirmed the letter may say the gap has no line", () => {
+  const r = E.auditBill(MISSING, 289350, 0, "02/12/2026", { rowsConfirmed: true });
+  assert.strictEqual(r.needsRows, false);
+  const f = r.flags.find(x => x.code === "Arithmetic");
+  assert.ok(f);
+  assert.strictEqual(Math.round(f.money), 23450);
+  assert.ok(/charged with no line/.test(E.buildLetter({}, r.flags)));
+});
+
+t("a bill whose rows reconcile is never held", () => {
+  const rows = mk([["Room charge", 1, 5000, 5000], ["Nursing care", 1, 1000, 1000]]);
+  const r = E.auditBill(rows, 6000, 0, "02/12/2026", { rowsConfirmed: false });
+  assert.strictEqual(r.needsRows, false);
+  assert.ok(!E.buildLetter({}, r.flags).startsWith("The letter is held"));
+});
+
+// the knee ceilings are time-limited and this build carries no later order
+t("the knee ceiling's end date is stated, not failed quietly", () => {
+  const rows = mk([["Knee femoral component titanium", 1, 90000, 90000]]);
+  const late = E.auditBill(rows, 90000, 0, "20/02/2027");
+  assert.ok(late.limitations.join(" ").includes("15/01/2027"), "the end date is stated");
+  assert.ok(/no knee ceiling was applied/.test(late.limitations.join(" ")));
+  const early = E.auditBill(rows, 90000, 0, "02/12/2026");
+  assert.ok(early.limitations.join(" ").includes("15/01/2027"));
+  // a bill with no knee line does not carry the note
+  assert.strictEqual(E.auditBill(mk([["Room charge", 1, 5000, 5000]]), 5000).limitations.length, 0);
+});
+
+// DEFECT 2: the page has to ship a font that can draw Tamil and Devanagari
+t("the page ships the Tamil and Devanagari fonts it draws with", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8");
+  for (const [file, range] of [["noto-tamil.woff2", "U+0B82-0BFA"], ["noto-devanagari.woff2", "U+0900-097F"]]) {
+    assert.ok(css.includes(`url(fonts/${file})`), `${file} is not declared`);
+    assert.ok(css.includes(range), `${file} is not limited to its script`);
+    const bytes = fs.readFileSync(path.join(__dirname, "..", "fonts", file));
+    assert.ok(bytes.length > 20000, `${file} looks empty`);
+    assert.strictEqual(bytes.slice(0, 4).toString("latin1"), "wOF2", `${file} is not a woff2`);
+  }
+  // and the canvas asks for the font before it paints the sample
+  const demo = fs.readFileSync(path.join(__dirname, "..", "demo-bill.js"), "utf8");
+  assert.ok(/Noto Sans Tamil/.test(demo) && /document\.fonts\.load/.test(demo));
+  const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+  assert.ok(/DemoBill\.ready/.test(app), "the sample is drawn before the font is loaded");
+});
+
 console.log(`\n${pass} passing`);
