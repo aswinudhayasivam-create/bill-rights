@@ -136,12 +136,12 @@
     c.font = "bold 24px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillText(L.total, colCharge, totalY + 44);
     c.textAlign = "right";
-    c.fillText("2,89,350.00", colAmt, totalY + 44);
+    c.fillText("2,84,350.00", colAmt, totalY + 44);
     c.textAlign = "left";
 
     c.font = "19px \"Noto Sans Tamil\", \"Noto Sans Devanagari\", Helvetica, Arial, sans-serif";
     c.fillStyle = "#3d3f44";
-    if (english) c.fillText("Amount in words: Rupees Two Lakh Eighty Nine Thousand Three Hundred Fifty Only", 72, totalY + 96);
+    if (english) c.fillText("Amount in words: Rupees Two Lakh Eighty Four Thousand Three Hundred Fifty Only", 72, totalY + 96);
     if (english) c.fillText("Payment by UPI or card at the billing counter. Please retain this bill for insurance claims.", 72, totalY + 130);
 
     c.fillStyle = "#8a8580";

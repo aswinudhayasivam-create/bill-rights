@@ -72,6 +72,26 @@
   // component is used, so a doubt never becomes an accusation.
   const KNEE_RE = /(\bknee|\btkr\b|\btka\b)/i;
 
+  // A bill is a knee bill only when a line names the knee as the thing being
+  // replaced or implanted. A knee brace, a knee X-ray or knee physiotherapy is
+  // not the knee implant, and must not switch the knee ceiling on for another
+  // line: a hip implant printed on the same bill would then be priced against
+  // the knee ceiling, which is an accusation about a charge that is not real.
+  const KNEE_IMPLANT_RE = /(replacement|arthroplast|implant|prosthe|component|\btkr\b|\btka\b)/i;
+  const KNEE_IMPLANT_KEEP_RE = /(replacement|arthroplast|implant|prosthe)/i;
+
+  function kneeBillLine(name) {
+    const s = String(name || "");
+    if (!KNEE_RE.test(s)) return false;
+    if (!KNEE_IMPLANT_RE.test(s)) return false;
+    // a knee plate, brace, nail or X-ray is not the implant, but "knee
+    // replacement system" and "knee implant set" are
+    if (NOT_KNEE_PART_RE.test(s) && !KNEE_IMPLANT_KEEP_RE.test(s)) return false;
+    return true;
+  }
+
+  const kneeBillOf = lines => (lines || []).some(l => kneeBillLine(l && l.name));
+
   function findKneeCap(name, kneeBill) {
     const table = G.PRICE_CAPS && G.PRICE_CAPS.knee;
     if (!table || NOT_KNEE_PART_RE.test(name)) return null;
@@ -484,6 +504,11 @@
     const payments = [];
     let sectionStart = 0;
     let statedTotal = 0;
+    // a sub total is the figure before tax or before a payment, so it is the
+    // bill's total only when nothing better is printed; a balance due is what
+    // the family is asked to pay and beats it
+    let subTotal = 0;
+    let payableTotal = 0;
     let credits = 0;
     let firstNamed = "";
     let id = 0;
@@ -583,9 +608,13 @@
         continue;
       }
       if (numbers.length && isTotalRow(line)) {
+        const label = labelOf(line);
         // a balance due is the payable figure, so it never replaces a stated total
-        const bal = /(balance\s*due|amount\s*due|net\s*payable)/i.test(line);
-        statedTotal = bal ? statedTotal || numbers[numbers.length - 1] : numbers[numbers.length - 1];
+        const bal = /(balance\s*due|amount\s*due|net\s*payable)/i.test(label);
+        const sub = /^\s*sub\s*-?\s*total\b|^\s*subtotal\b/i.test(label);
+        if (bal) payableTotal = payableTotal || numbers[numbers.length - 1];
+        else if (sub) subTotal = subTotal || numbers[numbers.length - 1];
+        else statedTotal = numbers[numbers.length - 1];
         continue;
       }
       if (numbers.length && isCreditRow(line)) {
@@ -665,7 +694,7 @@
       delete s.matched;
       delete s.alone;
     }
-    return { lines, statedTotal, credits, meta, sections, payments };
+    return { lines, statedTotal: statedTotal || payableTotal || subTotal, credits, meta, sections, payments };
   }
 
   /* ---------------- audit ---------------- */
@@ -732,7 +761,7 @@
     const lines = all.filter(l => !l.tax);
     const tax = all.filter(l => l.tax).reduce((a, l) => a + (Number(l.amount) || 0), 0);
     const flags = [];
-    const kneeBill = lines.some(l => KNEE_RE.test(l.name));
+    const kneeBill = kneeBillOf(lines);
     const sum = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0);
     const net = sum - (Number(credits) || 0) + tax;
 
@@ -954,7 +983,9 @@
       // the ceiling is exclusive of GST, so a bill that adds GST on the capped
       // price is not over the ceiling
       const capWithTax = cap.cap * (1 + gstPct / 100);
-      if (perUnit > capWithTax * 1.0001 && cap.validUntil && day > cap.validUntil) {
+      const gstFrom = (G.PRICE_CAPS && G.PRICE_CAPS.gstFrom) || "";
+      const over = perUnit > capWithTax * 1.0001;
+      if (over && cap.validUntil && day > cap.validUntil) {
         flags.push({
           level: "info",
           code: "Ceiling expired",
@@ -964,7 +995,37 @@
           source: cap.source,
           ids: [l.id]
         });
-      } else if (perUnit > capWithTax * 1.0001) {
+      } else if (over && cap.validFrom && day < cap.validFrom) {
+        // the order this build holds was not in force on the bill's date, so no
+        // figure from it goes into a claim: the ceiling may have been different
+        flags.push({
+          level: "info",
+          code: "Ceiling not in force",
+          title: `Check the ceiling that applied on the bill date for “${l.name}”`,
+          detail: `The ceiling this app holds came into force on ${cap.validFrom
+            .split("-")
+            .reverse()
+            .join("/")} and this bill is earlier. No ceiling figure is put in the letter. Look up the order that was in force on the bill date before questioning this price.`,
+          money: 0,
+          source: cap.source,
+          ids: [l.id]
+        });
+      } else if (over && gstFrom && day < gstFrom) {
+        // the GST added on top of a ceiling changed on this date, so a
+        // comparison against the rate in this build would be a guess
+        flags.push({
+          level: "info",
+          code: "Ceiling GST date",
+          title: `Check the GST that applied on the bill date for “${l.name}”`,
+          detail: `This build compares a ceiling price with ${gstPct}% GST, the rate in force from ${gstFrom
+            .split("-")
+            .reverse()
+            .join("/")}, and this bill is earlier. No ceiling figure is put in the letter. Check the rate in force on the bill date before questioning this price.`,
+          money: 0,
+          source: cap.source,
+          ids: [l.id]
+        });
+      } else if (over) {
         // the most a hospital may lawfully bill is the ceiling plus the GST it
         // may add on it, so the excess is measured from that figure, not from
         // the bare ceiling, or the letter overstates what is owed
@@ -1203,7 +1264,7 @@ ${today}`;
     const out = [];
     const cited = (re, codes) => (flags || []).filter(f => re.test(f.capKey || "") || (codes.includes(f.code) && re.test(f.source || "")));
     const priced = list => [...new Set(list.filter(f => f.cap).map(f => `${f.capLabel}: ${money(f.cap)}, exclusive of GST`))];
-    const ceilingCodes = ["Ceiling category", "Ceiling expired"];
+    const ceilingCodes = ["Ceiling category", "Ceiling expired", "Ceiling not in force", "Ceiling GST date"];
     const stent = cited(/^(des|bms|stent_untyped)$|coronary stent ceiling|S\.O\. 1587/, ceilingCodes);
     const knee = cited(/^knee|S\.O\. 6222/, ceilingCodes);
     if (stent.length)
@@ -1263,6 +1324,6 @@ ${today}`;
     };
   }
 
-  G.Engine = { money, num, norm, findCap, isMarginCapped, parseBillText, auditBill, buildLetter, chargeKind, unclear, stentDetails, ordersFor, buildDossier };
+  G.Engine = { money, num, norm, findCap, isMarginCapped, kneeBillOf, parseBillText, auditBill, buildLetter, chargeKind, unclear, stentDetails, ordersFor, buildDossier };
 })(typeof window !== "undefined" ? window : globalThis);
 if (typeof module !== "undefined" && module.exports) module.exports = globalThis.Engine;

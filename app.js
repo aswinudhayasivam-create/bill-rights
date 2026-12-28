@@ -117,7 +117,7 @@ const WHERE = {
   kind: "Check the pharmacy slip or ask the ward before you answer."
 };
 
-const isKneeBill = () => state.lines.some(l => /(\bknee|\btkr\b|\btka\b)/i.test(l.name || ""));
+const isKneeBill = () => E.kneeBillOf(state.lines);
 
 async function suggestAnswers(C, seq) {
   const kneeBill = isKneeBill();
@@ -422,7 +422,7 @@ const SAMPLE_A = {
     billNo: "SMH/2026/118342",
     date: "02/12/2026"
   },
-  statedTotal: 289350,
+  statedTotal: 284350,
   lines: [
     ["Room charge - Deluxe (3 days)", 3, 4500, 13500],
     ["Nursing care (3 days)", 3, 800, 2400],
@@ -694,6 +694,9 @@ function wire() {
   $("#linesBody").addEventListener("input", e => {
     if (e.target.dataset.credit) {
       state.credits = E.num(e.target.value);
+      // the payments figure feeds the arithmetic check, so it re-opens the
+      // check on the rows like any other edit does
+      state.rowsConfirmed = false;
       audit();
       $("#lineSum").textContent = E.money(state.sum || 0);
       renderAudit();
@@ -782,7 +785,9 @@ function wire() {
     el.addEventListener("input", () => {
       state.meta[k] = el.value;
       state.metaTyped = { ...(state.metaTyped || {}), [k]: el.value };
-      // the bill date decides whether a time-limited ceiling still applies
+      // the bill date decides whether a time-limited ceiling still applies, so
+      // changing it re-opens the check on the rows
+      if (k === "date") state.rowsConfirmed = false;
       audit();
       renderAudit();
     });

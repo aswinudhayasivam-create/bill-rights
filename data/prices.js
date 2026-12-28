@@ -10,14 +10,18 @@
 G.PRICE_CAPS = {
   updated: "2026-12",
   // GST on notified medical devices is 5% (CBIC notification 9/2025-CT(R),
-  // effective 22 September 2025). Ceilings are exclusive of GST.
+  // effective 22 September 2025). Ceilings are exclusive of GST. A bill dated
+  // before that rate came in is not compared against it: the rate that applied
+  // then was different, so no ceiling figure is claimed for it.
   gstPct: 5,
+  gstFrom: "2025-09-22",
   devices: [
     {
       key: "bms",
       label: "Bare metal coronary stent (BMS)",
       cap: 10762.15,
       effective: "from 1 April 2026",
+      validFrom: "2026-04-01",
       match: [
         ["stent", "bare"],
         ["bms"],
@@ -30,6 +34,7 @@ G.PRICE_CAPS = {
       label: "Drug eluting / bioresorbable coronary stent (DES)",
       cap: 39186.03,
       effective: "from 1 April 2026",
+      validFrom: "2026-04-01",
       match: [
         ["stent", "eluting"],
         ["stent", "drug"],

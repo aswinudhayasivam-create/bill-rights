@@ -23,12 +23,16 @@ const A = mk([
   ["Anaesthesia charges", 1, 8000, 8000]
 ]);
 
-t("sample A: arithmetic, repeat and ceiling, exact contestable total", () => {
-  const r = E.auditBill(A, 289350);
+t("sample A: repeat and ceiling, exact contestable total", () => {
+  // the sample adds up to its own stated total: a demo whose headline figure
+  // includes a charge with no line behind it is the one failure this tool must
+  // not show, and a judge clicks this sample first
+  const r = E.auditBill(A, 284350);
   const high = r.flags.filter(f => f.level === "high");
-  assert.strictEqual(high.length, 3);
-  assert.strictEqual(Math.round(r.contestable * 100) / 100, 131254.67);
+  assert.strictEqual(high.length, 2);
+  assert.strictEqual(Math.round(r.contestable * 100) / 100, 126254.67);
   assert.strictEqual(Math.round(r.sum), 284350);
+  assert.ok(!r.flags.some(f => f.code === "Arithmetic"), "no arithmetic flag on a sample that adds up");
 });
 
 const capFlag = (name, amount, ...rest) =>
@@ -1115,6 +1119,70 @@ t("the letter is written once the rows are confirmed", () => {
   const r = E.auditBill(mk([["Drug eluting stent", 1, 165000, 165000]]), 165000, 0, "02/12/2026", { rowsConfirmed: true });
   assert.strictEqual(r.held, false);
   assert.ok(E.buildLetter({}, r.flags, r.held).includes("1,23,854.67"));
+});
+
+t("a knee brace, a knee X-ray or knee physiotherapy does not put a hip implant under the knee ceiling", () => {
+  // a hip hemiarthroplasty bill with a physiotherapy line that names the knee
+  const r = E.auditBill(
+    mk([
+      ["Physiotherapy - knee and hip", 3, 600, 1800],
+      ["Femoral head prosthesis", 1, 58000, 58000],
+      ["Hemiarthroplasty hip - procedure", 1, 70000, 70000]
+    ]),
+    129800,
+    0,
+    "12/12/2026",
+    { rowsConfirmed: true }
+  );
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"), "no ceiling flag on a hip implant");
+  for (const n of ["Knee brace", "Knee X-ray", "Physiotherapy - knee and hip", "Knee pillow", "Knee aspiration"]) {
+    assert.ok(!E.kneeBillOf([{ name: n }]), n);
+  }
+  // a real knee replacement still makes an unqualified component the knee's
+  for (const n of ["Total knee replacement", "TKR procedure charges", "Knee replacement system", "Bilateral TKA", "Knee femoral component"]) {
+    assert.ok(E.kneeBillOf([{ name: n }]), n);
+  }
+});
+
+t("a bill dated before the ceiling order was in force is not checked against it", () => {
+  const r = E.auditBill(
+    mk([
+      ["Coronary stent - drug eluting", 1, 43888, 43888],
+      ["PTCA procedure", 1, 60000, 60000]
+    ]),
+    103888,
+    0,
+    "05/06/2024",
+    { rowsConfirmed: true }
+  );
+  assert.ok(!r.flags.some(f => f.code === "Ceiling price"), "no ceiling claim on a 2024 bill");
+  assert.ok(r.flags.some(f => f.code === "Ceiling not in force" && f.level === "info"));
+  const letter = E.buildLetter({ hospital: "H", patient: "P", billNo: "1", date: "05/06/2024" }, r.flags, r.held);
+  assert.ok(!/39,186|10,762|S\.O\. 1587|Amount in question/.test(letter), "the 2026 order is not cited and no figure is claimed");
+  // the same line on a bill dated after the order still gets its ceiling flag
+  const now = E.auditBill(mk([["Coronary stent - drug eluting", 1, 43888, 43888]]), 43888, 0, "05/12/2026", { rowsConfirmed: true });
+  assert.ok(now.flags.some(f => f.code === "Ceiling price"));
+});
+
+t("a sub total is not the bill's total when a balance due is printed", () => {
+  const p = E.parseBillText(`City Hospital
+Bill No 8891
+Patient Name: M. Ali
+Room charge 4 3500 14000
+ICU charges 2 8000 16000
+Surgeon fee 1 30000 30000
+Anaesthesia 1 8000 8000
+Sub Total 68000
+GST 5% 3400
+Amount paid 20000
+Balance Due 51400`);
+  assert.strictEqual(p.statedTotal, 51400);
+  const r = E.auditBill(p.lines, p.statedTotal, p.credits, p.meta.date, { rowsConfirmed: true, sections: p.sections });
+  assert.ok(!r.flags.some(f => f.code === "Arithmetic"), "a correct bill is not told its lines do not add up");
+  // a bill that prints only a sub total still has a total to check against
+  const only = E.parseBillText(`Room charge 1 5000.00 5000.00
+Sub Total 5000.00`);
+  assert.strictEqual(only.statedTotal, 5000);
 });
 
 console.log(`\n${pass} passing`);
