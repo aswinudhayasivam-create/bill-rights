@@ -33,9 +33,23 @@
 
   const caps = () => (G.PRICE_CAPS && G.PRICE_CAPS.devices) || [];
 
+  // Words that describe the work done with a device - the procedure, the
+  // insertion, the implantation, the deployment, the surgeon's, the doctor's
+  // or the hospital's fee - rather than the price of the device itself. A
+  // ceiling price is the price of the implant, so a line carrying any of these
+  // words is never priced against one: pricing a procedure charge against a
+  // device ceiling accuses the hospital of overcharging on a charge that is not
+  // the device at all. One list, read by the stent rule below and by the
+  // general device rule, so a wording cannot pass one and be priced as a device
+  // by the other.
+  const SERVICE_WORD_RE = /(insertion|inserted|implant(?:ation|ed)|implant\s*(?:charge|fee)s?|deployment|deploy(?:ed|ment)|procedure|surgery|surgical|surgeon|operation|operative|stenting|placement|placed|\bpci\b|package|bundle|physiotherap|rehabilitation|replacement|\bfees?\b|service\s*charges?|professional\s*charges?|consultation)/i;
+
   // a package or a procedure is not the device itself, so a device ceiling
-  // does not apply to its price
-  const NOT_DEVICE_RE = /(package|surgical|surgery|procedure|implantation|implant\s*charges|physiotherap|rehabilitation|\bfee\b|ptca|angioplasty|cabg|bypass|balloon|bundle|replacement)/i;
+  // does not apply to its price. PTCA and angioplasty stay out of the list
+  // above: "PTCA stent (DES)" and "angioplasty stent - drug eluting" are the
+  // stent, and only a line that says the stent was used with them is a
+  // procedure, which STENT_INCLUDED_RE below catches.
+  const NOT_DEVICE_RE = new RegExp(SERVICE_WORD_RE.source + "|balloon|\\bptca\\b|angioplasty|cabg|bypass", "i");
 
   // "vascular" alone is not a site: Abbott Vascular and Vascular Concepts are
   // makers of coronary stents, and "bioresorbable vascular scaffold" is NPPA's
@@ -51,16 +65,16 @@
   const SCAFFOLD_RE = /\bscaffold\b/i;
   // the stent is included in something else, so the line is not its price
   const STENT_INCLUDED_RE = /\b(with|including|incl\.?|plus|along\s*with)\b[^|]{0,48}\bstents?\b/i;
-  // a service: the stent is named, the charge is for putting it in
-  const STENT_SERVICE_RE = /(implantation|implant\s*charges|procedure|surgery|package|bundle|insertion|deployment|stenting|\bfee\b)/i;
-
   function stentLine(name) {
     const s = String(name || "");
     if (OTHER_SITE_RE.test(s)) return false;
     if (/\bcovered\b|\bgraft\b|\bballoon\b/i.test(s)) return false;
     if (!STENT_WORD_RE.test(s) && !SCAFFOLD_RE.test(s)) return false;
     if (STENT_INCLUDED_RE.test(s)) return false;
-    if (STENT_SERVICE_RE.test(s)) return false;
+    // a service: the stent is named, the charge is for putting it in. The same
+    // list gates the ceiling check, so a line rejected here for being a service
+    // is never priced against a device ceiling.
+    if (SERVICE_WORD_RE.test(s)) return false;
     return true;
   }
 
@@ -923,7 +937,11 @@
     for (const l of lines) {
       if (repeatIds.has(l.id)) continue;
       // a line that names a stent is checked even when it also says PTCA or
-      // angioplasty: those words name the work, and the stent is still a device
+      // angioplasty: those words name the work, and the stent is still a device.
+      // A line whose own wording is the work - the insertion, the implantation,
+      // the deployment, the procedure, the fee - is never priced against a
+      // ceiling, however the biller words it. stentLine reads the same list, so
+      // a service line cannot fall through both checks.
       const stent = stentLine(l.name);
       if (!stent && NOT_DEVICE_RE.test(l.name)) continue;
       const cap = capFor(l, kneeBill);
