@@ -579,7 +579,12 @@ Total Leucocyte Count 150
 Grand Total 150350`);
   assert.strictEqual(p.lines.length, 3);
   assert.strictEqual(p.statedTotal, 150350);
-  assert.strictEqual(E.auditBill(p.lines, p.statedTotal, p.credits).flags.length, 0);
+  // the knee line raises its own break-up question; this test is about the parse,
+  // so it checks that nothing else is claimed and no price is put in question
+  const r = E.auditBill(p.lines, p.statedTotal, p.credits);
+  assert.strictEqual(r.flags.filter(f => f.code !== "Ceiling category").length, 0);
+  assert.strictEqual(r.flags.filter(f => f.code === "Ceiling price").length, 0);
+  assert.strictEqual(r.contestable, 0);
 });
 
 t("a discount column does not become a quantity", () => {
@@ -1052,6 +1057,79 @@ t("the devices this build holds no ceiling for are not claimed against one", () 
     const r = E.auditBill(mk([[n, 1, 12000, 12000]]), 12000);
     assert.strictEqual(r.flags.filter(f => /^Ceiling/.test(f.code)).length, 0, n);
   }
+});
+
+/* ---------------- a whole knee implant billed as one line ---------------- */
+// A whole knee implant billed as a single line has to show what each component
+// costs. The commonest way an Indian hospital prints that line is "Total knee
+// replacement", and "replacement" is a service word for every other device, so
+// these wordings were passing through both checks untouched: a Rs 2,50,000 knee
+// replacement raised nothing at all while "Knee implant" at the same amount
+// asked which component it was.
+const KNEE_WHOLE_WORDINGS = [
+  "Total knee replacement implant",
+  "Total knee replacement",
+  "Knee replacement implant",
+  "Knee replacement",
+  "TKR",
+  "Total knee replacement prosthesis",
+  "Knee replacement prosthesis"
+];
+
+t("a whole knee implant billed as one line asks for the component break-up, however it is worded", () => {
+  for (const n of KNEE_WHOLE_WORDINGS) {
+    const r = E.auditBill(mk([[n, 1, 250000, 250000]]), 250000);
+    const ask = r.flags.find(f => f.code === "Ceiling category");
+    assert.ok(ask, `${n} must raise the break-up request`);
+    assert.ok(/break-up/.test(ask.detail), `${n} must ask for the component-wise break-up`);
+    assert.strictEqual(ask.level, "info", n);
+    assert.strictEqual(ask.money, 0, `${n} must put no money in question`);
+    assert.strictEqual(r.flags.filter(f => f.code === "Ceiling price").length, 0, `${n} must not be priced against a component ceiling`);
+    assert.strictEqual(r.contestable, 0, n);
+    // the app asks the same question on the same wording, so the family can
+    // answer it and the right component ceiling applies
+    assert.strictEqual(E.unclear({ name: n }), "knee", `${n} must be asked about`);
+  }
+});
+
+t("the verified miss: a bill that prints the whole knee implant on one line is asked for its break-up", () => {
+  const p = E.parseBillText(`Total knee replacement implant 1 250000 250000
+Grand Total 250000`);
+  assert.strictEqual(p.lines.length, 1);
+  const r = E.auditBill(p.lines, p.statedTotal, p.credits, p.meta.date || "02/12/2026", p);
+  const ask = r.flags.find(f => f.code === "Ceiling category");
+  assert.ok(ask, "the one line a hospital prints for a whole knee implant must raise the request");
+  assert.ok(/Which knee component/.test(ask.title));
+  assert.strictEqual(r.contestable, 0);
+});
+
+t("the knee operation itself is still not the implant", () => {
+  // the same words with the work attached are the surgery, not the device: they
+  // are never priced against a ceiling and never asked for a component break-up
+  for (const n of [
+    "Total knee replacement surgery",
+    "Knee replacement procedure",
+    "Knee replacement operation",
+    "Knee implant insertion",
+    "Knee arthroplasty surgical charges",
+    "Knee replacement surgeon fee",
+    "Post-TKR physiotherapy"
+  ]) {
+    const r = E.auditBill(mk([[n, 1, 250000, 250000]]), 250000);
+    assert.strictEqual(r.flags.filter(f => /^Ceiling/.test(f.code)).length, 0, `${n} must raise no ceiling flag`);
+    assert.strictEqual(r.contestable, 0, n);
+    assert.notStrictEqual(E.unclear({ name: n }), "knee", `${n} must not be asked which knee component it is`);
+  }
+});
+
+t("a knee component named on the bill is still priced, not turned into a question", () => {
+  const insert = E.auditBill(mk([["Knee tibial insert", 1, 60000, 60000]]), 60000);
+  assert.strictEqual(insert.flags.filter(f => f.code === "Ceiling category").length, 0);
+  const f = insert.flags.find(x => x.code === "Ceiling price");
+  assert.ok(f, "a named component is still held to its own ceiling");
+  assert.strictEqual(f.cap, 12711.05);
+  const femoral = E.auditBill(mk([["Knee femoral component cobalt chromium", 1, 60000, 60000]]), 60000).flags.find(x => x.code === "Ceiling price");
+  assert.ok(femoral && femoral.cap === 32063.79);
 });
 
 t("a stent line with no type printed is asked about, not passed over", () => {
