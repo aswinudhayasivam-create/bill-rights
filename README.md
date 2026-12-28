@@ -61,7 +61,7 @@ The audit itself is a rule engine, not a language model, so the same bill gives 
 node test/engine.test.js
 ```
 
-124 tests, covering parsing (subtotals, section totals, payments, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, repeated doses and re-prints, Tamil and Hindi bills, the stent details check, the letter and the complaint file.
+128 tests, covering parsing (subtotals, section totals, payments, tax rows, page furniture, credits in brackets, HSN codes, the address case below), each audit rule, repeated doses and re-prints, Tamil and Hindi bills, the stent details check, the letter and the complaint file.
 
 The letter and the contestable total are held until the family confirms the parsed rows against the paper. That holds for every bill that is read or typed in, including one whose rows add up, because a digit can be misread and still add up. The sample bills are complete as written, so they open already confirmed. A photo-read bill shows Not counted yet until someone checks every row, so a misread row cannot become a charge the app asserts.
 
