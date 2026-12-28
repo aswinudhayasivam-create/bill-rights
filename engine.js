@@ -106,6 +106,30 @@
 
   const kneeBillOf = lines => (lines || []).some(l => kneeBillLine(l && l.name));
 
+  // A whole knee implant billed as one line, however the biller words it:
+  // "Knee implant", "Attune knee system", "Total knee replacement", "Knee
+  // replacement prosthesis", "TKR". "replacement" is a service word for every
+  // other device ("stent replacement"), but in a knee line it names the device:
+  // the commonest way a hospital prints a whole knee implant is "Total knee
+  // replacement", and a whole knee implant billed as a single line has to show
+  // what each component costs.
+  const KNEE_WHOLE_RE = /(replacement|arthroplast|implant|prosthe|component|\bset\b|system|\btkr\b|\btka\b)/i;
+  // Words that make the line the operation done with the implant rather than the
+  // implant itself. "replacement" is deliberately absent: a biller who means the
+  // operation writes surgery, procedure, insertion, the surgeon's fee.
+  const KNEE_WORK_RE = /(surgery|surgical|surgeon|operation|operative|procedure|insertion|inserted|implant(?:ation|ed)\b|implant\s*(?:charge|fee)s?|deployment|deploy(?:ed|ment)|\bplacement|\bplaced\b|\bpci\b|package|bundle|physiotherap|rehabilitation|\bfees?\b|service\s*charges?|professional|consultation|follow\s*up)/i;
+
+  function kneeWholeLine(name) {
+    const s = String(name || "");
+    if (!KNEE_RE.test(s)) return false;
+    if (!KNEE_WHOLE_RE.test(s)) return false;
+    // the work done around the knee is not the implant's price
+    if (KNEE_WORK_RE.test(s)) return false;
+    // a knee brace, a knee X-ray or a knee immobiliser is not the implant
+    if (/(brace|immobili|x-?ray)/i.test(s)) return false;
+    return true;
+  }
+
   function findKneeCap(name, kneeBill) {
     const table = G.PRICE_CAPS && G.PRICE_CAPS.knee;
     if (!table || NOT_KNEE_PART_RE.test(name)) return null;
@@ -247,7 +271,7 @@
 
   // Lines whose own wording leaves the rule short of an answer
   const saysStent = stentLine;
-  const saysKneeDevice = name => KNEE_RE.test(name) && /(system|implant|prosthe|component|\bset\b)/i.test(name) && !/(brace|immobili|x-?ray)/i.test(name);
+  const saysKneeDevice = kneeWholeLine;
 
   // What a person has to be asked about this line before a rule can use it:
   // "stent" (which type), "knee" (which component), "kind" (what is it at all)
@@ -260,7 +284,10 @@
       const cap = findCap(name, kneeBill);
       return !cap || cap.key === "stent_untyped" ? "stent" : null;
     }
-    if (!NOT_DEVICE_RE.test(name)) {
+    // a whole knee implant is asked about even when its wording carries a
+    // service word: "replacement" in "Total knee replacement" names the device,
+    // and kneeWholeLine has already ruled out the wordings that mean the work
+    if (!NOT_DEVICE_RE.test(name) || saysKneeDevice(name)) {
       const cap = findCap(name, kneeBill);
       if (cap && cap.key === "stent_untyped") return "stent";
       if (cap) return null;
@@ -942,8 +969,11 @@
       // the deployment, the procedure, the fee - is never priced against a
       // ceiling, however the biller words it. stentLine reads the same list, so
       // a service line cannot fall through both checks.
+      // A whole knee implant is checked before the service-word filter for the
+      // same reason: "Total knee replacement" is the implant, and kneeWholeLine
+      // has already ruled out the wordings that bill the operation.
       const stent = stentLine(l.name);
-      if (!stent && NOT_DEVICE_RE.test(l.name)) continue;
+      if (!stent && !saysKneeDevice(l.name) && NOT_DEVICE_RE.test(l.name)) continue;
       const cap = capFor(l, kneeBill);
       const gstPct = (G.PRICE_CAPS && G.PRICE_CAPS.gstPct) || 0;
       const perUnit0 = (Number(l.amount) || 0) / (Number(l.qty) || 1);
