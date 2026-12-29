@@ -543,8 +543,9 @@ function thresholded(g, W, H, r, C) {
 
 // two threshold windows; the better read is chosen after parsing, not before
 const thresholdPasses = [
-  { r: 12, C: 8 },
-  { r: 22, C: 12 }
+  { r: 12, C: 8, psm: "4" },
+  { r: 22, C: 12, psm: "4" },
+  { r: 22, C: 12, psm: "6" }
 ];
 
 function preprocess(blob) {
@@ -618,7 +619,7 @@ async function readPhoto(blob, langs) {
     let best = null;
     let pass = 0;
     for (const prepared of passes) {
-      const psm = pass++ === 0 ? "4" : "6";
+      const psm = (thresholdPasses[pass++] || { psm: "4" }).psm;
       // the two passes look at the page differently as well as threshold it
       // differently: one as a single column of charges, one as a plain block of
       // text. On a real bill each is better on a different photograph, so both
