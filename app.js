@@ -616,29 +616,32 @@ async function readPhoto(blob, langs) {
     const passes = await preprocess(blob);
     const lang = langs || $("#billLang").value;
     let best = null;
+    let pass = 0;
     for (const prepared of passes) {
-      // a bill is one column of charges, so the reader is told that instead of
-      // being left to guess a page layout: on a real bill that is 15 of 17
-      // amounts right against 12 when it guesses
-      const read = async (l, what) => {
+      const psm = pass++ === 0 ? "4" : "6";
+      // the two passes look at the page differently as well as threshold it
+      // differently: one as a single column of charges, one as a plain block of
+      // text. On a real bill each is better on a different photograph, so both
+      // are read and the parse that adds up wins
+      const read = async (l, what, psm) => {
         const worker = await window.Tesseract.createWorker(l, 1, {
           logger: m => {
             if (m.status === "recognizing text") setStatus(`Reading ${what} on this device… ${Math.round(m.progress * 100)}%`);
           }
         });
         try {
-          await worker.setParameters({ tessedit_pageseg_mode: "4" });
+          await worker.setParameters({ tessedit_pageseg_mode: psm });
           return (await worker.recognize(prepared)).data;
         } finally {
           await worker.terminate();
         }
       };
       let text;
-      if (lang === "eng") text = (await read("eng", "the bill")).text;
+      if (lang === "eng") text = (await read("eng", "the bill", psm)).text;
       else {
         // words from the Tamil or Hindi reader, numbers from the English one
-        const own = await read(lang, "the words");
-        const english = await read("eng", "the numbers");
+        const own = await read(lang, "the words", psm);
+        const english = await read("eng", "the numbers", psm);
         text = window.BillLang.mergeReadings(own.lines, english.lines) || own.text;
       }
       const parsed = E.parseBillText(text, {});
