@@ -490,37 +490,107 @@ function loadScript(src) {
   });
 }
 
+/* Box mean of the grey image: two separable passes with integer sums, so a
+   2600 px photo stays inside a phone's memory. */
+function boxMean(g, W, H, r) {
+  const tmp = new Uint16Array(W * H);
+  const out = new Uint16Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const off = y * W;
+    const hi = Math.min(r, W - 1);
+    let sum = 0;
+    for (let x = 0; x <= hi; x++) sum += g[off + x];
+    for (let x = 0; x < W; x++) {
+      const x0 = x < r ? 0 : x - r;
+      const x1 = x + r > W - 1 ? W - 1 : x + r;
+      tmp[off + x] = sum / (x1 - x0 + 1);
+      const add = x + r + 1;
+      const rem = x - r;
+      if (add < W) sum += g[off + add];
+      if (rem >= 0) sum -= g[off + rem];
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    const hi = Math.min(r, H - 1);
+    let sum = 0;
+    for (let y = 0; y <= hi; y++) sum += tmp[y * W + x];
+    for (let y = 0; y < H; y++) {
+      const y0 = y < r ? 0 : y - r;
+      const y1 = y + r > H - 1 ? H - 1 : y + r;
+      out[y * W + x] = sum / (y1 - y0 + 1);
+      const add = y + r + 1;
+      const rem = y - r;
+      if (add < H) sum += tmp[add * W + x];
+      if (rem >= 0) sum -= tmp[rem * W + x];
+    }
+  }
+  return out;
+}
+
+/* A phone photo of a bill is grey paper in uneven light, usually with a shadow
+   down one edge. A flat contrast stretch keeps the shadow and loses the thin
+   strokes; thresholding against the local mean keeps them. */
+function thresholded(g, W, H, r, C) {
+  const mean = boxMean(g, W, H, r);
+  const out = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) {
+    const v = g[i] > mean[i] - C ? 255 : 0;
+    out[p] = out[p + 1] = out[p + 2] = v;
+    out[p + 3] = 255;
+  }
+  return out;
+}
+
+// two threshold windows; the better read is chosen after parsing, not before
+const thresholdPasses = [
+  { r: 12, C: 8 },
+  { r: 22, C: 12 }
+];
+
 function preprocess(blob) {
   return new Promise(resolve => {
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
       try {
-        const targetW = Math.min(2000, Math.max(1400, img.width));
+        // a chat copy of a phone photo is 720 px wide, where a line item is
+        // about 10 px tall and no reader can resolve it; 3.6x puts it at 2600
+        const targetW = Math.round(Math.min(2600, Math.max(1600, img.width * 3.6)));
         const scale = targetW / img.width;
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const d = frame.data;
-        for (let i = 0; i < d.length; i += 4) {
-          const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          const v = Math.max(0, Math.min(255, (g - 128) * 1.35 + 138));
-          d[i] = d[i + 1] = d[i + 2] = v;
+        const W = Math.round(img.width * scale);
+        const H = Math.round(img.height * scale);
+        const base = document.createElement("canvas");
+        base.width = W;
+        base.height = H;
+        const bctx = base.getContext("2d");
+        bctx.drawImage(img, 0, 0, W, H);
+        const d = bctx.getImageData(0, 0, W, H).data;
+        const g = new Uint8Array(W * H);
+        for (let i = 0, p = 0; i < g.length; i++, p += 4) {
+          g[i] = (d[p] * 299 + d[p + 1] * 587 + d[p + 2] * 114) / 1000;
         }
-        ctx.putImageData(frame, 0, 0);
+        const out = [];
+        for (const pass of thresholdPasses) {
+          const canvas = document.createElement("canvas");
+          canvas.width = W;
+          canvas.height = H;
+          canvas.getContext("2d").putImageData(
+            new ImageData(thresholded(g, W, H, pass.r, pass.C), W, H),
+            0,
+            0
+          );
+          out.push(canvas);
+        }
         URL.revokeObjectURL(url);
-        resolve(canvas);
+        resolve(out);
       } catch (e) {
         URL.revokeObjectURL(url);
-        resolve(blob);
+        resolve([blob]);
       }
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      resolve(blob);
+      resolve([blob]);
     };
     img.src = url;
   });
@@ -543,26 +613,40 @@ async function readPhoto(blob, langs) {
   setStatus("Preparing the photo on this device…");
   try {
     await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
-    const prepared = await preprocess(blob);
-    const read = async (lang, what) =>
-      (
-        await window.Tesseract.recognize(prepared, lang, {
-          logger: m => {
-            if (m.status === "recognizing text") setStatus(`Reading ${what} on this device… ${Math.round(m.progress * 100)}%`);
-          }
-        })
-      ).data;
+    const passes = await preprocess(blob);
     const lang = langs || $("#billLang").value;
-    let text;
-    if (lang === "eng") text = (await read("eng", "the bill")).text;
-    else {
-      // words from the Tamil or Hindi reader, numbers from the English one
-      const own = await read(lang, "the words");
-      const english = await read("eng", "the numbers");
-      text = window.BillLang.mergeReadings(own.lines, english.lines) || own.text;
+    let best = null;
+    for (const prepared of passes) {
+      const read = async (l, what) =>
+        (
+          await window.Tesseract.recognize(prepared, l, {
+            logger: m => {
+              if (m.status === "recognizing text") setStatus(`Reading ${what} on this device… ${Math.round(m.progress * 100)}%`);
+            }
+          })
+        ).data;
+      let text;
+      if (lang === "eng") text = (await read("eng", "the bill")).text;
+      else {
+        // words from the Tamil or Hindi reader, numbers from the English one
+        const own = await read(lang, "the words");
+        const english = await read("eng", "the numbers");
+        text = window.BillLang.mergeReadings(own.lines, english.lines) || own.text;
+      }
+      const parsed = E.parseBillText(text, {});
+      if (!readable(parsed)) continue;
+      // keep the read whose lines reconcile with the total printed on the bill,
+      // and otherwise the one that found the most; a second look costs seconds
+      const rows = parsed.lines || [];
+      const sum = rows.reduce((a, l) => a + (Number(l.amount) || 0), 0);
+      const stated = Number(parsed.statedTotal) || 0;
+      const reconciles = stated > 0 && Math.abs(sum - stated) <= Math.max(1, stated * 0.005);
+      const score = (reconciles ? 1000 : 0) + rows.length + (parsed.sections || []).length;
+      if (!best || score > best.score) best = { parsed, score };
+      if (lang !== "eng") break;
     }
-    const parsed = E.parseBillText(text, {});
-    if (!readable(parsed)) throw new Error("no lines");
+    if (!best) throw new Error("no lines");
+    const parsed = best.parsed;
     adopt(parsed);
     setStatus(
       parsed.lines.length
